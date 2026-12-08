@@ -1,18 +1,32 @@
 # FinalCutCamera
 
-An independent native iOS professional camera app, built with SwiftUI and AVFoundation.
+An independent native iOS professional camera app built with SwiftUI and AVFoundation.
 
 ## Project goal
 
-Recreate the broad workflows and professional capture capabilities of Apple's Final Cut Camera as an independently implemented app. This project does not use Apple's private source code, private APIs, or proprietary assets.
+Build an original implementation of the major professional video-capture workflows found in Apple's Final Cut Camera. The project does not use Apple's private source code, private APIs, or proprietary assets.
+
+## Current implementation
+
+- Native SwiftUI camera screen and AVFoundation live preview.
+- Camera and microphone permission handling.
+- Rear/front wide-camera switching.
+- Tap-to-focus and tap-to-meter using the preview layer's device-coordinate conversion.
+- Pinch zoom and a zoom control.
+- Manual/automatic exposure selection with ISO and shutter-duration controls.
+- Manual/automatic white balance with Kelvin adjustment.
+- Manual/automatic focus with lens-position control.
+- Video recording through AVCaptureMovieFileOutput.
+- Recorded videos are retained in the app's Documents/Recordings folder and are copied to Photos when add-only permission is granted.
 
 ## Development order
 
-1. Establish a working native camera app and live viewfinder.
-2. Implement capture controls and validate each control against real device capabilities.
-3. Implement video recording, formats, audio monitoring, and media management.
-4. Add professional monitoring tools and external-device / multicamera workflows where supported.
-5. Run device testing and close functional gaps before any personal redesign or feature removal.
+1. Complete and validate the single-camera capture pipeline.
+2. Add format selection (resolution, frame rate, codec, color space) using formats actually supported by the active device.
+3. Add capture overlays and monitoring tools.
+4. Add a complete media browser, playback, export, and backup workflow.
+5. Investigate external recording and Live Multicam interoperability where supported.
+6. Only after functional verification, begin the requested personal UI and feature changes.
 
 ## Build
 
@@ -20,4 +34,4 @@ The project is generated with XcodeGen. Open the generated `FinalCutCamera.xcode
 
 ## Device compatibility
 
-Capabilities such as ProRes, Apple Log, external recording, and particular frame rates depend on the iPhone model, camera, storage, and iOS version. The app must report unsupported modes honestly rather than presenting simulated controls as working features.
+Available camera controls and recording formats depend on the iPhone model, active camera, storage, and iOS version. The app must report unsupported modes honestly rather than presenting simulated controls as working features.
