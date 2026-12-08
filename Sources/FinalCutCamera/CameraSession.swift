@@ -1,76 +1,575 @@
 import AVFoundation
 import Combine
+import Photos
+import Foundation
 
-@MainActor
-final class CameraSession: ObservableObject {
+enum CameraExposureMode: String, CaseIterable, Identifiable {
+    case automatic
+    case manual
+
+    var id: String { rawValue }
+    var title: String { self == .automatic ? "自动" : "手动" }
+}
+
+enum CameraWhiteBalanceMode: String, CaseIterable, Identifiable {
+    case automatic
+    case manual
+
+    var id: String { rawValue }
+    var title: String { self == .automatic ? "自动" : "手动" }
+}
+
+enum CameraFocusMode: String, CaseIterable, Identifiable {
+    case automatic
+    case manual
+
+    var id: String { rawValue }
+    var title: String { self == .automatic ? "自动" : "手动" }
+}
+
+final class CameraSession: NSObject, ObservableObject {
     let session = AVCaptureSession()
 
     @Published private(set) var authorizationGranted = false
     @Published private(set) var isRunning = false
-    @Published private(set) var status = "Camera access is required to start the viewfinder."
+    @Published private(set) var isRecording = false
+    @Published private(set) var status = "正在准备相机…"
+    @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
+    @Published private(set) var deviceName = "后置摄像头"
+    @Published private(set) var lastRecordingURL: URL?
 
-    private var configured = false
-    private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session")
+    @Published private(set) var exposureMode: CameraExposureMode = .automatic
+    @Published private(set) var whiteBalanceMode: CameraWhiteBalanceMode = .automatic
+    @Published private(set) var focusMode: CameraFocusMode = .automatic
+
+    @Published private(set) var iso: Double = 100
+    @Published private(set) var minimumISO: Double = 25
+    @Published private(set) var maximumISO: Double = 800
+    @Published private(set) var shutterSeconds: Double = 1.0 / 60.0
+    @Published private(set) var minimumShutterSeconds: Double = 1.0 / 8000.0
+    @Published private(set) var maximumShutterSeconds: Double = 1.0 / 4.0
+    @Published private(set) var whiteBalanceKelvin: Double = 5000
+    @Published private(set) var focusPosition: Double = 0.5
+    @Published private(set) var zoomFactor: Double = 1
+    @Published private(set) var maximumZoomFactor: Double = 6
+
+    private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
+    private let movieOutput = AVCaptureMovieFileOutput()
+    private var videoInput: AVCaptureDeviceInput?
+    private var audioInput: AVCaptureDeviceInput?
+    private var activeDevice: AVCaptureDevice?
+    private var activePosition: AVCaptureDevice.Position = .back
+    private var isConfigured = false
+
+    private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
+        self?.finishRecording(at: url, error: error)
+    }
+
+    var recordingsDirectory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Recordings", isDirectory: true)
+    }
 
     func requestAccessAndStart() async {
-        let current = AVCaptureDevice.authorizationStatus(for: .video)
+        let currentStatus = AVCaptureDevice.authorizationStatus(for: .video)
         let granted: Bool
 
-        if current == .authorized {
+        switch currentStatus {
+        case .authorized:
             granted = true
-        } else if current == .notDetermined {
+        case .notDetermined:
             granted = await AVCaptureDevice.requestAccess(for: .video)
-        } else {
+        default:
             granted = false
         }
 
-        authorizationGranted = granted
-        guard granted else {
-            status = "Camera access is unavailable. Enable it in iOS Settings."
-            return
+        await MainActor.run {
+            self.authorizationGranted = granted
+            self.status = granted ? "正在启动取景器…" : "相机权限未开启，请在系统设置中允许访问相机。"
         }
 
+        guard granted else { return }
         configureAndStart()
     }
 
-    private func configureAndStart() {
-        guard !configured else {
-            startRunning()
-            return
+    func switchCamera() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured, !self.movieOutput.isRecording else { return }
+
+            let nextPosition: AVCaptureDevice.Position = self.activePosition == .back ? .front : .back
+            guard
+                let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: nextPosition),
+                let newInput = try? AVCaptureDeviceInput(device: device)
+            else {
+                self.publishStatus("当前设备没有可用的前置或后置广角摄像头。")
+                return
+            }
+
+            self.session.beginConfiguration()
+            let oldInput = self.videoInput
+            if let oldInput {
+                self.session.removeInput(oldInput)
+            }
+
+            guard self.session.canAddInput(newInput) else {
+                if let oldInput, self.session.canAddInput(oldInput) {
+                    self.session.addInput(oldInput)
+                }
+                self.session.commitConfiguration()
+                self.publishStatus("切换摄像头失败，已保留原摄像头。")
+                return
+            }
+
+            self.session.addInput(newInput)
+            self.videoInput = newInput
+            self.activeDevice = device
+            self.activePosition = nextPosition
+            self.session.commitConfiguration()
+            self.publishDeviceSnapshot(device)
+            DispatchQueue.main.async {
+                self.cameraPosition = nextPosition
+                self.deviceName = nextPosition == .back ? "后置摄像头" : "前置摄像头"
+                self.status = "摄像头已切换。"
+            }
+        }
+    }
+
+    func focus(at point: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = point
+                    if device.isFocusModeSupported(.autoFocus) {
+                        device.focusMode = .autoFocus
+                    } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    }
+                }
+
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = point
+                    if device.isExposureModeSupported(.continuousAutoExposure) {
+                        device.exposureMode = .continuousAutoExposure
+                    }
+                }
+                self.publishStatus("已设置对焦与测光位置。")
+            } catch {
+                self.publishStatus("无法调整对焦：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setExposureMode(_ mode: CameraExposureMode) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+
+                switch mode {
+                case .automatic:
+                    if device.isExposureModeSupported(.continuousAutoExposure) {
+                        device.exposureMode = .continuousAutoExposure
+                    }
+                case .manual:
+                    guard device.isExposureModeSupported(.custom) else {
+                        self.publishStatus("当前摄像头不支持手动曝光。")
+                        return
+                    }
+                    device.setExposureModeCustom(
+                        duration: device.exposureDuration,
+                        iso: device.iso,
+                        completionHandler: nil
+                    )
+                }
+
+                DispatchQueue.main.async { self.exposureMode = mode }
+                self.publishDeviceSnapshot(device)
+            } catch {
+                self.publishStatus("曝光设置失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setISO(_ value: Double) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice, device.isExposureModeSupported(.custom) else { return }
+            let target = Float(min(max(value, Double(device.activeFormat.minISO)), Double(device.activeFormat.maxISO)))
+
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.setExposureModeCustom(
+                    duration: device.exposureDuration,
+                    iso: target,
+                    completionHandler: nil
+                )
+                DispatchQueue.main.async { self.iso = Double(target) }
+            } catch {
+                self.publishStatus("ISO 调整失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setShutterDuration(_ seconds: Double) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice, device.isExposureModeSupported(.custom) else { return }
+            let lower = max(0.0001, device.activeFormat.minExposureDuration.seconds)
+            let upper = max(lower, device.activeFormat.maxExposureDuration.seconds)
+            let target = min(max(seconds, lower), upper)
+            let duration = CMTime(seconds: target, preferredTimescale: 1_000_000_000)
+
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.setExposureModeCustom(
+                    duration: duration,
+                    iso: device.iso,
+                    completionHandler: nil
+                )
+                DispatchQueue.main.async { self.shutterSeconds = target }
+            } catch {
+                self.publishStatus("快门调整失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setWhiteBalanceMode(_ mode: CameraWhiteBalanceMode) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+
+                switch mode {
+                case .automatic:
+                    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                        device.whiteBalanceMode = .continuousAutoWhiteBalance
+                    }
+                case .manual:
+                    guard device.isWhiteBalanceModeSupported(.locked) else {
+                        self.publishStatus("当前摄像头不支持手动白平衡。")
+                        return
+                    }
+                    device.setWhiteBalanceModeLocked(with: device.deviceWhiteBalanceGains, completionHandler: nil)
+                }
+                DispatchQueue.main.async { self.whiteBalanceMode = mode }
+            } catch {
+                self.publishStatus("白平衡设置失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setWhiteBalanceKelvin(_ kelvin: Double) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice, device.isWhiteBalanceModeSupported(.locked) else { return }
+            let temperature = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
+                temperature: Float(kelvin),
+                tint: 0
+            )
+            let requestedGains = device.deviceWhiteBalanceGains(for: temperature)
+            let maximumGain = device.maxWhiteBalanceGain
+            let gains = AVCaptureDevice.WhiteBalanceGains(
+                redGain: min(max(1, requestedGains.redGain), maximumGain),
+                greenGain: min(max(1, requestedGains.greenGain), maximumGain),
+                blueGain: min(max(1, requestedGains.blueGain), maximumGain)
+            )
+
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
+                DispatchQueue.main.async { self.whiteBalanceKelvin = kelvin }
+            } catch {
+                self.publishStatus("色温调整失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setFocusMode(_ mode: CameraFocusMode) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+
+                switch mode {
+                case .automatic:
+                    if device.isFocusModeSupported(.continuousAutoFocus) {
+                        device.focusMode = .continuousAutoFocus
+                    }
+                case .manual:
+                    guard device.isFocusModeSupported(.locked) else {
+                        self.publishStatus("当前摄像头不支持手动对焦。")
+                        return
+                    }
+                    device.setFocusModeLocked(lensPosition: device.lensPosition, completionHandler: nil)
+                }
+                DispatchQueue.main.async { self.focusMode = mode }
+                self.publishDeviceSnapshot(device)
+            } catch {
+                self.publishStatus("对焦设置失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setFocusPosition(_ value: Double) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice, device.isFocusModeSupported(.locked) else { return }
+            let target = Float(min(max(value, 0), 1))
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.setFocusModeLocked(lensPosition: target, completionHandler: nil)
+                DispatchQueue.main.async { self.focusPosition = Double(target) }
+            } catch {
+                self.publishStatus("手动对焦调整失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setZoomFactor(_ value: Double) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+            let upper = min(device.activeFormat.videoMaxZoomFactor, 10)
+            let target = CGFloat(min(max(value, Double(device.minAvailableVideoZoomFactor)), Double(upper)))
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                device.videoZoomFactor = target
+                DispatchQueue.main.async { self.zoomFactor = Double(target) }
+            } catch {
+                self.publishStatus("变焦调整失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func startRecording() async {
+        let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        let microphoneGranted: Bool
+        switch audioStatus {
+        case .authorized:
+            microphoneGranted = true
+        case .notDetermined:
+            microphoneGranted = await AVCaptureDevice.requestAccess(for: .audio)
+        default:
+            microphoneGranted = false
         }
 
         sessionQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.isConfigured, self.session.isRunning, !self.movieOutput.isRecording else { return }
+
+            if microphoneGranted {
+                self.addMicrophoneInputIfNeeded()
+            }
+
+            do {
+                try AVAudioSession.sharedInstance().setCategory(
+                    .playAndRecord,
+                    mode: .videoRecording,
+                    options: [.defaultToSpeaker]
+                )
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                self.publishStatus("音频会话启动失败，将尝试继续录制：\(error.localizedDescription)")
+            }
+
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("FinalCutCamera-\(UUID().uuidString)")
+                .appendingPathExtension("mov")
+            self.movieOutput.startRecording(to: url, recordingDelegate: self.recordingDelegate)
+            DispatchQueue.main.async {
+                self.isRecording = true
+                self.status = microphoneGranted ? "正在录制视频与音频…" : "正在录制视频（没有麦克风权限，视频将无声）。"
+            }
+        }
+    }
+
+    func stopRecording() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.movieOutput.isRecording else { return }
+            self.movieOutput.stopRecording()
+            self.publishStatus("正在完成视频文件…")
+        }
+    }
+
+    private func configureAndStart() {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.isConfigured else { return }
+
             self.session.beginConfiguration()
             self.session.sessionPreset = .high
-
-            defer { self.session.commitConfiguration() }
 
             guard
                 let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
                 let input = try? AVCaptureDeviceInput(device: device),
                 self.session.canAddInput(input)
             else {
-                Task { @MainActor in self.status = "Unable to configure the selected camera." }
+                self.session.commitConfiguration()
+                self.publishStatus("无法创建后置摄像头输入。")
                 return
             }
 
             self.session.addInput(input)
-            self.configured = true
+            self.videoInput = input
+            self.activeDevice = device
+            self.activePosition = .back
+
+            guard self.session.canAddOutput(self.movieOutput) else {
+                self.session.commitConfiguration()
+                self.publishStatus("当前设备无法初始化视频录制输出。")
+                return
+            }
+            self.session.addOutput(self.movieOutput)
+            self.session.commitConfiguration()
+            self.isConfigured = true
             self.session.startRunning()
 
-            Task { @MainActor in
+            DispatchQueue.main.async {
+                self.cameraPosition = .back
+                self.deviceName = "后置摄像头"
                 self.isRunning = self.session.isRunning
-                self.status = self.isRunning ? "Camera is ready." : "Camera could not be started."
+                self.status = self.isRunning ? "取景器已就绪。" : "相机启动失败。"
+            }
+            self.publishDeviceSnapshot(device)
+        }
+    }
+
+    private func addMicrophoneInputIfNeeded() {
+        guard audioInput == nil, let microphone = AVCaptureDevice.default(for: .audio),
+              let input = try? AVCaptureDeviceInput(device: microphone) else { return }
+
+        session.beginConfiguration()
+        if session.canAddInput(input) {
+            session.addInput(input)
+            audioInput = input
+        }
+        session.commitConfiguration()
+    }
+
+    private func publishDeviceSnapshot(_ device: AVCaptureDevice) {
+        let minISO = Double(device.activeFormat.minISO)
+        let maxISO = Double(device.activeFormat.maxISO)
+        let minShutter = max(0.0001, device.activeFormat.minExposureDuration.seconds)
+        let maxShutter = max(minShutter, device.activeFormat.maxExposureDuration.seconds)
+        let temperature = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
+        let maxZoom = min(Double(device.activeFormat.videoMaxZoomFactor), 10)
+        let newISO = Double(device.iso)
+        let newShutter = max(minShutter, device.exposureDuration.seconds)
+        let newFocus = Double(device.lensPosition)
+
+        DispatchQueue.main.async {
+            self.minimumISO = minISO
+            self.maximumISO = max(minISO, maxISO)
+            self.iso = min(max(newISO, minISO), maxISO)
+            self.minimumShutterSeconds = minShutter
+            self.maximumShutterSeconds = maxShutter
+            self.shutterSeconds = min(max(newShutter, minShutter), maxShutter)
+            self.whiteBalanceKelvin = Double(temperature)
+            self.focusPosition = newFocus
+            self.maximumZoomFactor = max(1, maxZoom)
+            self.zoomFactor = Double(device.videoZoomFactor)
+        }
+    }
+
+    private func publishStatus(_ message: String) {
+        DispatchQueue.main.async { self.status = message }
+    }
+
+    private func finishRecording(at temporaryURL: URL, error: Error?) {
+        guard error == nil else {
+            DispatchQueue.main.async {
+                self.isRecording = false
+                self.status = "视频录制失败：\(error!.localizedDescription)"
+            }
+            try? FileManager.default.removeItem(at: temporaryURL)
+            return
+        }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: recordingsDirectory,
+                withIntermediateDirectories: true
+            )
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let destination = recordingsDirectory
+                .appendingPathComponent("Video-\(formatter.string(from: Date()))")
+                .appendingPathExtension("mov")
+            try FileManager.default.moveItem(at: temporaryURL, to: destination)
+
+            DispatchQueue.main.async {
+                self.isRecording = false
+                self.lastRecordingURL = destination
+                self.status = "视频已保存到应用的 Recordings 文件夹。"
+            }
+            saveToPhotoLibrary(destination)
+        } catch {
+            DispatchQueue.main.async {
+                self.isRecording = false
+                self.status = "视频已录制，但保存文件失败：\(error.localizedDescription)"
             }
         }
     }
 
-    private func startRunning() {
-        sessionQueue.async { [weak self] in
-            guard let self, !self.session.isRunning else { return }
-            self.session.startRunning()
-            Task { @MainActor in self.isRunning = self.session.isRunning }
+    private func saveToPhotoLibrary(_ url: URL) {
+        let save: () -> Void = {
+            PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            } completionHandler: { success, error in
+                DispatchQueue.main.async {
+                    if success {
+                        self.status = "录制完成，视频已保存到照片。"
+                    } else if let error {
+                        self.status = "视频已保存在应用内；无法写入照片：\(error.localizedDescription)"
+                    } else {
+                        self.status = "视频已保存在应用内；照片图库未接受写入。"
+                    }
+                }
+            }
         }
+
+        switch PHPhotoLibrary.authorizationStatus(for: .addOnly) {
+        case .authorized:
+            save()
+        case .notDetermined:
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                if status == .authorized {
+                    save()
+                } else {
+                    self.publishStatus("视频已保存在应用内；未获得照片图库写入权限。")
+                }
+            }
+        default:
+            publishStatus("视频已保存在应用内；未获得照片图库写入权限。")
+        }
+    }
+}
+
+private final class MovieRecordingDelegate: NSObject, AVCaptureFileOutputRecordingDelegate {
+    private let completion: (URL, Error?) -> Void
+
+    init(completion: @escaping (URL, Error?) -> Void) {
+        self.completion = completion
+    }
+
+    func fileOutput(
+        _ output: AVCaptureFileOutput,
+        didStartRecordingTo fileURL: URL,
+        from connections: [AVCaptureConnection]
+    ) {}
+
+    func fileOutput(
+        _ output: AVCaptureFileOutput,
+        didFinishRecordingTo outputFileURL: URL,
+        from connections: [AVCaptureConnection],
+        error: Error?
+    ) {
+        completion(outputFileURL, error)
     }
 }
