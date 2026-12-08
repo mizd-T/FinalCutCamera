@@ -24,5 +24,21 @@ jobs:
             -sdk iphoneos \
             -configuration Debug \
             -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Debug-iphoneos/FinalCutCamera.app"
+          test -d "$APP_PATH"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/FinalCutCamera.app
+          cd build/ipa
+          /usr/bin/zip -qry ../../FinalCutCamera-unsigned.ipa Payload
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinalCutCamera-unsigned-IPA
+          path: FinalCutCamera-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
