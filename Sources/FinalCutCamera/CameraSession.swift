@@ -64,6 +64,7 @@ final class CameraSession: NSObject, ObservableObject {
     private var exposureIsManual = false
     private var whiteBalanceIsManual = false
     private var focusIsManual = false
+    private var notificationObservers: [NSObjectProtocol] = []
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
         self?.finishRecording(at: url, error: error)
@@ -72,6 +73,43 @@ final class CameraSession: NSObject, ObservableObject {
     var recordingsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Recordings", isDirectory: true)
+    }
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        notificationObservers.append(
+            center.addObserver(
+                forName: AVCaptureSession.wasInterruptedNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.isRunning = false
+                self.status = "相机暂时被系统中断，正在等待恢复…"
+            }
+        )
+        notificationObservers.append(
+            center.addObserver(
+                forName: AVCaptureSession.interruptionEndedNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.sessionQueue.async {
+                    guard self.isConfigured, !self.session.isRunning else { return }
+                    self.session.startRunning()
+                    DispatchQueue.main.async {
+                        self.isRunning = self.session.isRunning
+                        self.status = self.isRunning ? "相机已恢复。" : "相机恢复失败，请重新打开取景器。"
+                    }
+                }
+            }
+        )
+    }
+
+    deinit {
+        notificationObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     func requestAccessAndStart() async {
