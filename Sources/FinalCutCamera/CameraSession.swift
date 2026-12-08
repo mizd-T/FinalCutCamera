@@ -304,8 +304,8 @@ final class CameraSession: NSObject, ObservableObject {
                         device.focusMode = .continuousAutoFocus
                     }
                 case .manual:
-                    guard device.isFocusModeSupported(.locked) else {
-                        self.publishStatus("当前摄像头不支持手动对焦。")
+                    guard device.isLockingFocusWithCustomLensPositionSupported else {
+                        self.publishStatus("当前摄像头不支持手动镜头位置控制。")
                         return
                     }
                     device.setFocusModeLocked(lensPosition: device.lensPosition, completionHandler: nil)
@@ -320,7 +320,7 @@ final class CameraSession: NSObject, ObservableObject {
 
     func setFocusPosition(_ value: Double) {
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice, device.isFocusModeSupported(.locked) else { return }
+            guard let self, let device = self.activeDevice, device.isLockingFocusWithCustomLensPositionSupported else { return }
             let target = Float(min(max(value, 0), 1))
             do {
                 try device.lockForConfiguration()
@@ -462,6 +462,7 @@ final class CameraSession: NSObject, ObservableObject {
         let newISO = Double(device.iso)
         let newShutter = max(minShutter, device.exposureDuration.seconds)
         let newFocus = Double(device.lensPosition)
+        let newZoom = Double(device.videoZoomFactor)
 
         DispatchQueue.main.async {
             self.minimumISO = minISO
@@ -473,7 +474,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.whiteBalanceKelvin = Double(temperature)
             self.focusPosition = newFocus
             self.maximumZoomFactor = max(1, maxZoom)
-            self.zoomFactor = Double(device.videoZoomFactor)
+            self.zoomFactor = newZoom
         }
     }
 
@@ -483,9 +484,10 @@ final class CameraSession: NSObject, ObservableObject {
 
     private func finishRecording(at temporaryURL: URL, error: Error?) {
         guard error == nil else {
+            let message = error?.localizedDescription ?? "未知错误"
             DispatchQueue.main.async {
                 self.isRecording = false
-                self.status = "视频录制失败：\(error!.localizedDescription)"
+                self.status = "视频录制失败：\(message)"
             }
             try? FileManager.default.removeItem(at: temporaryURL)
             return
