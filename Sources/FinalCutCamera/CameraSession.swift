@@ -60,6 +60,9 @@ final class CameraSession: NSObject, ObservableObject {
     private var activeDevice: AVCaptureDevice?
     private var activePosition: AVCaptureDevice.Position = .back
     private var isConfigured = false
+    private var exposureIsManual = false
+    private var whiteBalanceIsManual = false
+    private var focusIsManual = false
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
         self?.finishRecording(at: url, error: error)
@@ -124,11 +127,17 @@ final class CameraSession: NSObject, ObservableObject {
             self.videoInput = newInput
             self.activeDevice = device
             self.activePosition = nextPosition
+            self.exposureIsManual = false
+            self.whiteBalanceIsManual = false
+            self.focusIsManual = false
             self.session.commitConfiguration()
             self.publishDeviceSnapshot(device)
             DispatchQueue.main.async {
                 self.cameraPosition = nextPosition
                 self.deviceName = nextPosition == .back ? "后置摄像头" : "前置摄像头"
+                self.exposureMode = .automatic
+                self.whiteBalanceMode = .automatic
+                self.focusMode = .automatic
                 self.status = "摄像头已切换。"
             }
         }
@@ -144,16 +153,18 @@ final class CameraSession: NSObject, ObservableObject {
 
                 if device.isFocusPointOfInterestSupported {
                     device.focusPointOfInterest = point
-                    if device.isFocusModeSupported(.autoFocus) {
-                        device.focusMode = .autoFocus
-                    } else if device.isFocusModeSupported(.continuousAutoFocus) {
-                        device.focusMode = .continuousAutoFocus
+                    if !self.focusIsManual {
+                        if device.isFocusModeSupported(.autoFocus) {
+                            device.focusMode = .autoFocus
+                        } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                            device.focusMode = .continuousAutoFocus
+                        }
                     }
                 }
 
                 if device.isExposurePointOfInterestSupported {
                     device.exposurePointOfInterest = point
-                    if device.isExposureModeSupported(.continuousAutoExposure) {
+                    if !self.exposureIsManual && device.isExposureModeSupported(.continuousAutoExposure) {
                         device.exposureMode = .continuousAutoExposure
                     }
                 }
@@ -188,6 +199,7 @@ final class CameraSession: NSObject, ObservableObject {
                     )
                 }
 
+                self.exposureIsManual = mode == .manual
                 DispatchQueue.main.async { self.exposureMode = mode }
                 self.publishDeviceSnapshot(device)
             } catch {
@@ -198,7 +210,7 @@ final class CameraSession: NSObject, ObservableObject {
 
     func setISO(_ value: Double) {
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice, device.isExposureModeSupported(.custom) else { return }
+            guard let self, self.exposureIsManual, let device = self.activeDevice, device.isExposureModeSupported(.custom) else { return }
             let target = Float(min(max(value, Double(device.activeFormat.minISO)), Double(device.activeFormat.maxISO)))
 
             do {
@@ -218,7 +230,7 @@ final class CameraSession: NSObject, ObservableObject {
 
     func setShutterDuration(_ seconds: Double) {
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice, device.isExposureModeSupported(.custom) else { return }
+            guard let self, self.exposureIsManual, let device = self.activeDevice, device.isExposureModeSupported(.custom) else { return }
             let lower = max(0.0001, device.activeFormat.minExposureDuration.seconds)
             let upper = max(lower, device.activeFormat.maxExposureDuration.seconds)
             let target = min(max(seconds, lower), upper)
@@ -258,6 +270,7 @@ final class CameraSession: NSObject, ObservableObject {
                     }
                     device.setWhiteBalanceModeLocked(with: device.deviceWhiteBalanceGains, completionHandler: nil)
                 }
+                self.whiteBalanceIsManual = mode == .manual
                 DispatchQueue.main.async { self.whiteBalanceMode = mode }
             } catch {
                 self.publishStatus("白平衡设置失败：\(error.localizedDescription)")
@@ -267,7 +280,7 @@ final class CameraSession: NSObject, ObservableObject {
 
     func setWhiteBalanceKelvin(_ kelvin: Double) {
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice, device.isWhiteBalanceModeSupported(.locked) else { return }
+            guard let self, self.whiteBalanceIsManual, let device = self.activeDevice, device.isWhiteBalanceModeSupported(.locked) else { return }
             let temperature = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
                 temperature: Float(kelvin),
                 tint: 0
@@ -310,6 +323,7 @@ final class CameraSession: NSObject, ObservableObject {
                     }
                     device.setFocusModeLocked(lensPosition: device.lensPosition, completionHandler: nil)
                 }
+                self.focusIsManual = mode == .manual
                 DispatchQueue.main.async { self.focusMode = mode }
                 self.publishDeviceSnapshot(device)
             } catch {
@@ -320,7 +334,7 @@ final class CameraSession: NSObject, ObservableObject {
 
     func setFocusPosition(_ value: Double) {
         sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice, device.isLockingFocusWithCustomLensPositionSupported else { return }
+            guard let self, self.focusIsManual, let device = self.activeDevice, device.isLockingFocusWithCustomLensPositionSupported else { return }
             let target = Float(min(max(value, 0), 1))
             do {
                 try device.lockForConfiguration()
@@ -501,7 +515,7 @@ final class CameraSession: NSObject, ObservableObject {
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyyMMdd-HHmmss"
             let destination = recordingsDirectory
-                .appendingPathComponent("Video-\(formatter.string(from: Date()))")
+                .appendingPathComponent("Video-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(6))")
                 .appendingPathExtension("mov")
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
 
