@@ -4,6 +4,7 @@ import UIKit
 struct CameraScreen: View {
     @StateObject private var camera = CameraSession()
     @State private var showingControls = false
+    @State private var showingMedia = false
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
 
@@ -46,6 +47,11 @@ struct CameraScreen: View {
         .task { await camera.requestAccessAndStart() }
         .sheet(isPresented: $showingControls) {
             CameraControlsView(camera: camera)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingMedia) {
+            MediaLibraryView(camera: camera)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -164,22 +170,15 @@ struct CameraScreen: View {
 
     private var bottomBar: some View {
         HStack(alignment: .center) {
-            Group {
-                if let url = camera.lastRecordingURL {
-                    ShareLink(item: url) {
-                        Image(systemName: "play.rectangle")
-                            .font(.system(size: 21, weight: .regular))
-                            .frame(width: 52, height: 52)
-                    }
-                    .accessibilityLabel("分享最近录制的视频")
-                } else {
-                    Image(systemName: "play.rectangle")
-                        .font(.system(size: 21, weight: .regular))
-                        .frame(width: 52, height: 52)
-                        .foregroundStyle(.white.opacity(0.3))
-                        .accessibilityLabel("暂无录制内容")
-                }
+            Button {
+                camera.refreshRecordings()
+                showingMedia = true
+            } label: {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 21, weight: .regular))
+                    .frame(width: 52, height: 52)
             }
+            .accessibilityLabel("打开媒体库")
 
             Spacer()
 
