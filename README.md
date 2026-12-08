@@ -16,8 +16,10 @@ Build an original implementation of the major professional video-capture workflo
 - Manual/automatic exposure selection with ISO and shutter-duration controls.
 - Manual/automatic white balance with Kelvin adjustment.
 - Manual/automatic focus with lens-position control.
-- Video recording through AVCaptureMovieFileOutput.
+- Video recording through AVCaptureMovieFileOutput, with microphone capture when permission is granted.
 - Recorded videos are retained in the app's Documents/Recordings folder and are copied to Photos when add-only permission is granted.
+- In-app media library with playback, sharing, and safe deletion of app-managed recordings.
+- GitHub Actions packages an unsigned IPA artifact after a successful iOS build.
 
 ## Development order
 
