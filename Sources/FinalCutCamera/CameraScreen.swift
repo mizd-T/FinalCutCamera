@@ -1,10 +1,15 @@
 import SwiftUI
 import UIKit
 
+private enum CameraSheet: String, Identifiable {
+    case controls
+    case media
+    var id: String { rawValue }
+}
+
 struct CameraScreen: View {
     @StateObject private var camera = CameraSession()
-    @State private var showingControls = false
-    @State private var showingMedia = false
+    @State private var activeSheet: CameraSheet?
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
 
@@ -45,15 +50,17 @@ struct CameraScreen: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .task { await camera.requestAccessAndStart() }
-        .sheet(isPresented: $showingControls) {
-            CameraControlsView(camera: camera)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showingMedia) {
-            MediaLibraryView(camera: camera)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .controls:
+                CameraControlsView(camera: camera)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            case .media:
+                MediaLibraryView(camera: camera)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -79,7 +86,7 @@ struct CameraScreen: View {
     private var topBar: some View {
         HStack(alignment: .center) {
             Button {
-                showingControls = true
+                activeSheet = .controls
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 19, weight: .medium))
@@ -172,7 +179,7 @@ struct CameraScreen: View {
         HStack(alignment: .center) {
             Button {
                 camera.refreshRecordings()
-                showingMedia = true
+                activeSheet = .media
             } label: {
                 Image(systemName: "square.stack.3d.up")
                     .font(.system(size: 21, weight: .regular))
