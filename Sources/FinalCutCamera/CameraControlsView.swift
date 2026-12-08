@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CameraControlsView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var camera: CameraSession
 
     var body: some View {
@@ -90,8 +91,7 @@ struct CameraControlsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { }
-                        .disabled(true)
+                    Button("完成") { dismiss() }
                 }
             }
         }
