@@ -218,7 +218,7 @@ struct CameraScreen: View {
             Spacer()
 
             Button {
-                showingControls = true
+                activeSheet = .controls
             } label: {
                 Image(systemName: "dial.low")
                     .font(.system(size: 21, weight: .regular))
