@@ -37,6 +37,7 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
     @Published private(set) var deviceName = "后置摄像头"
     @Published private(set) var lastRecordingURL: URL?
+    @Published private(set) var recordedVideos: [URL] = []
 
     @Published private(set) var exposureMode: CameraExposureMode = .automatic
     @Published private(set) var whiteBalanceMode: CameraWhiteBalanceMode = .automatic
@@ -93,6 +94,33 @@ final class CameraSession: NSObject, ObservableObject {
 
         guard granted else { return }
         configureAndStart()
+    }
+
+    func refreshRecordings() {
+        let directory = recordingsDirectory
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ))?.filter { $0.pathExtension.lowercased() == "mov" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent } ?? []
+        DispatchQueue.main.async { self.recordedVideos = files }
+    }
+
+    func deleteRecording(at url: URL) {
+        let directoryPath = recordingsDirectory.standardizedFileURL.path + "/"
+        let filePath = url.standardizedFileURL.path
+        guard filePath.hasPrefix(directoryPath) else {
+            publishStatus("只能删除应用自己保存的录制文件。")
+            return
+        }
+        do {
+            try FileManager.default.removeItem(at: url)
+            refreshRecordings()
+            publishStatus("视频已删除。")
+        } catch {
+            publishStatus("删除视频失败：\(error.localizedDescription)")
+        }
     }
 
     func switchCamera() {
@@ -451,6 +479,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.status = self.isRunning ? "取景器已就绪。" : "相机启动失败。"
             }
             self.publishDeviceSnapshot(device)
+            self.refreshRecordings()
         }
     }
 
@@ -524,6 +553,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.lastRecordingURL = destination
                 self.status = "视频已保存到应用的 Recordings 文件夹。"
             }
+            refreshRecordings()
             saveToPhotoLibrary(destination)
         } catch {
             DispatchQueue.main.async {
