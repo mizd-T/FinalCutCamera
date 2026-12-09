@@ -27,6 +27,20 @@ enum CameraFocusMode: String, CaseIterable, Identifiable {
     var title: String { self == .automatic ? "自动" : "手动" }
 }
 
+struct CameraFormatOption: Identifiable, Hashable {
+    let id: Int
+    let width: Int
+    let height: Int
+    let maximumFrameRate: Int
+    let supportsHDR: Bool
+
+    var title: String {
+        let resolution = width >= 3800 ? "4K" : (width >= 1900 ? "1080p" : "\(width)×\(height)")
+        let hdr = supportsHDR ? " · HDR" : ""
+        return "\(resolution) · 最高 \(maximumFrameRate) fps\(hdr)"
+    }
+}
+
 final class CameraSession: NSObject, ObservableObject {
     let session = AVCaptureSession()
 
@@ -55,6 +69,8 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var maximumZoomFactor: Double = 6
     @Published private(set) var supportedFrameRates: [Int] = [30]
     @Published private(set) var frameRate: Int = 30
+    @Published private(set) var formatOptions: [CameraFormatOption] = []
+    @Published private(set) var selectedFormatID: Int = 0
 
     private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
     private let movieOutput = AVCaptureMovieFileOutput()
@@ -416,6 +432,43 @@ final class CameraSession: NSObject, ObservableObject {
         }
     }
 
+    func setCaptureFormat(_ formatID: Int) {
+        sessionQueue.async { [weak self] in
+            guard let self,
+                  let device = self.activeDevice,
+                  !self.movieOutput.isRecording,
+                  device.formats.indices.contains(formatID) else { return }
+
+            let format = device.formats[formatID]
+            guard format != device.activeFormat else { return }
+
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+
+                device.activeFormat = format
+                let ranges = format.videoSupportedFrameRateRanges
+                let candidates = [30, 24, 25, 48, 50, 60, 100, 120, 200, 240]
+                let preferredFPS = candidates.first { fps in
+                    ranges.contains {
+                        Double(fps) >= $0.minFrameRate && Double(fps) <= $0.maxFrameRate
+                    }
+                } ?? Int((ranges.map(\.maxFrameRate).max() ?? 30).rounded())
+
+                if preferredFPS > 0 {
+                    let duration = CMTime(value: 1, timescale: CMTimeScale(preferredFPS))
+                    device.activeVideoMinFrameDuration = duration
+                    device.activeVideoMaxFrameDuration = duration
+                }
+
+                self.publishDeviceSnapshot(device)
+                self.publishStatus("拍摄格式已切换为 \(format.localizedName)。")
+            } catch {
+                self.publishStatus("切换拍摄格式失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
     func setFrameRate(_ framesPerSecond: Int) {
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice, !self.movieOutput.isRecording else { return }
@@ -514,7 +567,7 @@ final class CameraSession: NSObject, ObservableObject {
             guard let self, !self.isConfigured else { return }
 
             self.session.beginConfiguration()
-            self.session.sessionPreset = .high
+            self.session.sessionPreset = .inputPriority
 
             guard
                 let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
@@ -610,6 +663,8 @@ final class CameraSession: NSObject, ObservableObject {
         let resolvedFPS = resolvedRates.min(by: {
             abs($0 - currentFPS) < abs($1 - currentFPS)
         }) ?? currentFPS
+        let availableFormats = Self.makeFormatOptions(for: device)
+        let activeFormatID = device.formats.firstIndex(of: device.activeFormat) ?? 0
 
         DispatchQueue.main.async {
             self.minimumISO = minISO
@@ -624,6 +679,41 @@ final class CameraSession: NSObject, ObservableObject {
             self.zoomFactor = newZoom
             self.supportedFrameRates = resolvedRates
             self.frameRate = resolvedFPS
+            self.formatOptions = availableFormats
+            self.selectedFormatID = activeFormatID
+        }
+    }
+
+    private static func makeFormatOptions(for device: AVCaptureDevice) -> [CameraFormatOption] {
+        var seen = Set<String>()
+        let options = device.formats.enumerated().compactMap { index, format -> CameraFormatOption? in
+            let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            let width = Int(dimensions.width)
+            let height = Int(dimensions.height)
+            let maximumFPS = Int((format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0).rounded())
+            guard width > 0, height > 0, maximumFPS > 0 else { return nil }
+
+            let supportsHDR = format.isVideoHDRSupported
+            let key = "\(width)x\(height)-\(maximumFPS)-\(supportsHDR)"
+            guard seen.insert(key).inserted else { return nil }
+
+            return CameraFormatOption(
+                id: index,
+                width: width,
+                height: height,
+                maximumFrameRate: maximumFPS,
+                supportsHDR: supportsHDR
+            )
+        }
+
+        return options.sorted {
+            let lhsPixels = $0.width * $0.height
+            let rhsPixels = $1.width * $1.height
+            if lhsPixels != rhsPixels { return lhsPixels > rhsPixels }
+            if $0.maximumFrameRate != $1.maximumFrameRate {
+                return $0.maximumFrameRate > $1.maximumFrameRate
+            }
+            return $0.supportsHDR && !$1.supportsHDR
         }
     }
 
