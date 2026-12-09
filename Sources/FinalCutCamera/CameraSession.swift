@@ -277,7 +277,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.exposureMode = .automatic
                 self.whiteBalanceMode = .automatic
                 self.focusMode = .automatic
-                self.status = "已切换到\\(self.lensOptions.first(where: { $0.id == lensID })?.title ?? "后置镜头")。"
+                self.status = "已切换到\(self.lensOptions.first(where: { $0.id == lensID })?.title ?? "后置镜头")。"
             }
         }
     }
