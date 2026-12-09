@@ -14,41 +14,49 @@ struct CameraScreen: View {
     @State private var zoomAtGestureStart = 1.0
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geometry in
+            ZStack {
+                Color.black
 
-            if camera.authorizationGranted {
-                CameraPreview(session: camera.session, onFocus: camera.focus(at:))
-                    .ignoresSafeArea()
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { scale in
-                                if !isZooming {
-                                    zoomAtGestureStart = camera.zoomFactor
-                                    isZooming = true
+                if camera.authorizationGranted {
+                    CameraPreview(session: camera.session, onFocus: camera.focus(at:))
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                        .contentShape(Rectangle())
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { scale in
+                                    if !isZooming {
+                                        zoomAtGestureStart = camera.zoomFactor
+                                        isZooming = true
+                                    }
+                                    camera.setZoomFactor(zoomAtGestureStart * scale)
                                 }
-                                camera.setZoomFactor(zoomAtGestureStart * scale)
-                            }
-                            .onEnded { _ in isZooming = false }
-                    )
-            } else {
-                permissionView
-            }
-
-            VStack(spacing: 0) {
-                topBar
-
-                Spacer()
-
-                VStack(spacing: 18) {
-                    parameterStrip
-                    bottomBar
+                                .onEnded { _ in isZooming = false }
+                        )
+                } else {
+                    permissionView
                 }
-                .padding(.bottom, 26)
+
+                VStack(spacing: 0) {
+                    topBar
+
+                    Spacer(minLength: 24)
+
+                    VStack(spacing: 18) {
+                        parameterStrip
+                        bottomBar
+                    }
+                }
+                .padding(.top, max(geometry.safeAreaInsets.top, 44) + 8)
+                .padding(.bottom, max(geometry.safeAreaInsets.bottom, 24) + 10)
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .background(Color.black)
         }
+        .ignoresSafeArea(.container, edges: .all)
         .preferredColorScheme(.dark)
-        .statusBarHidden()
+        .statusBarHidden(true)
         .task { await camera.requestAccessAndStart() }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
