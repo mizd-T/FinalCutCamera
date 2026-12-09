@@ -51,6 +51,8 @@ struct CameraScreen: View {
             .safeAreaPadding(.top)
             .safeAreaPadding(.bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: .all)
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .task { await camera.requestAccessAndStart() }
