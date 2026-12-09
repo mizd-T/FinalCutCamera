@@ -10,6 +10,7 @@ private enum CameraSheet: String, Identifiable {
 struct CameraScreen: View {
     @StateObject private var camera = CameraSession()
     @State private var activeSheet: CameraSheet?
+    @State private var selectedControl: CameraControlSection = .exposure
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
 
@@ -39,22 +40,22 @@ struct CameraScreen: View {
 
                 VStack(spacing: 0) {
                     topBar
-                        .padding(.top, max(geometry.safeAreaInsets.top, 8) + 8)
+                        .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
 
                     Spacer(minLength: 12)
 
-                    VStack(spacing: 0) {
-                        zoomSelector
-                            .padding(.bottom, 32)
-
-                        parameterStrip
-                            .padding(.bottom, 22)
-
-                        bottomBar
-                            .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
+                    if camera.lensOptions.count > 1 {
+                        lensSelector
+                            .padding(.bottom, 18)
                     }
+
+                    adjustmentRail
+                        .padding(.bottom, 14)
+
+                    bottomBar
+                        .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
                 }
-                .padding(.horizontal, 30)
+                .padding(.horizontal, 18)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
@@ -66,13 +67,15 @@ struct CameraScreen: View {
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .controls:
-                CameraControlsView(camera: camera)
+                CameraControlsView(camera: camera, initialSection: selectedControl)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(24)
             case .media:
                 MediaLibraryView(camera: camera)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(24)
             }
         }
     }
@@ -97,33 +100,40 @@ struct CameraScreen: View {
     }
 
     private var topBar: some View {
-        HStack(alignment: .center, spacing: 0) {
-            roundButton("square.stack.3d.up") {
-                camera.refreshRecordings()
-                activeSheet = .media
-            }
-            .accessibilityLabel("媒体")
-
-            Spacer(minLength: 12)
-
-            VStack(spacing: 7) {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 Circle()
-                    .fill(camera.isRunning ? Color.green : Color.gray)
-                    .frame(width: 11, height: 11)
-                Text(camera.cameraPosition == .back ? "后置摄像头" : "前置摄像头")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .fill(camera.isRecording ? Color.red : (camera.isRunning ? Color.green : Color.gray))
+                    .frame(width: 6, height: 6)
+                Text(camera.isRecording ? "REC" : (camera.isRunning ? "READY" : "CAMERA"))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .tracking(1)
+                    .foregroundStyle(.white.opacity(0.88))
             }
-            .frame(minWidth: 130)
+            .padding(.horizontal, 11)
+            .frame(height: 38)
+            .background(.black.opacity(0.42), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
+
+            Text(formatSummary)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 13)
+                .frame(height: 38)
+                .background(.black.opacity(0.52), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.13), lineWidth: 1))
+
+            Spacer(minLength: 8)
 
             roundButton("slider.horizontal.3") {
+                selectedControl = .exposure
                 activeSheet = .controls
             }
-            .accessibilityLabel("设置")
-
-            Spacer().frame(width: 14)
+            .accessibilityLabel("调整")
 
             roundButton("camera.rotate") {
                 camera.switchCamera()
@@ -132,81 +142,70 @@ struct CameraScreen: View {
             .opacity(camera.isRecording || !camera.isRunning ? 0.4 : 1)
             .accessibilityLabel("切换摄像头")
         }
-        .foregroundStyle(.white)
     }
 
-    private var zoomSelector: some View {
-        HStack(spacing: 0) {
-            ForEach([1.0, 2.0, 3.0], id: \.self) { stop in
+    private var formatSummary: String {
+        guard let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) else {
+            return "\(camera.frameRate) fps"
+        }
+        let resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
+        return "\(resolution)  ·  \(camera.frameRate) fps"
+    }
+
+    private var lensSelector: some View {
+        HStack(spacing: 5) {
+            ForEach(camera.lensOptions) { lens in
                 Button {
-                    camera.setZoomFactor(stop)
+                    camera.switchRearLens(lens.id)
                 } label: {
-                    Text("\(Int(stop))×")
-                        .font(.system(size: 23, weight: .bold, design: .rounded))
-                        .foregroundStyle(isSelectedZoom(stop) ? .black : .white)
-                        .frame(width: 72, height: 72)
+                    Text(lens.title)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(camera.selectedLensID == lens.id ? .black : .white)
+                        .padding(.horizontal, 13)
+                        .frame(height: 31)
                         .background {
-                            if isSelectedZoom(stop) {
-                                Circle().fill(.white)
+                            if camera.selectedLensID == lens.id {
+                                Capsule().fill(Color.yellow)
                             }
                         }
-                        .contentShape(Circle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(camera.isRecording || !camera.isRunning || stop > camera.maximumZoomFactor)
-                .opacity(stop > camera.maximumZoomFactor ? 0.35 : 1)
+                .disabled(camera.isRecording)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.black.opacity(0.35), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 1.5))
-        .fixedSize()
+        .padding(5)
+        .background(.black.opacity(0.56), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
     }
 
-    private func isSelectedZoom(_ stop: Double) -> Bool {
-        abs(camera.zoomFactor - stop) < 0.12
-    }
-
-    private var parameterStrip: some View {
+    private var adjustmentRail: some View {
         HStack(spacing: 0) {
-            parameter(title: "曝光", value: "ISO  \(Int(camera.iso.rounded()))")
-            parameterDivider
-            parameter(title: "白平衡", value: String(format: "%.0f K", camera.whiteBalanceKelvin))
-            parameterDivider
-            parameter(title: "对焦", value: camera.focusMode == .automatic ? "自动" : "手动")
-            parameterDivider
-            parameter(title: "格式", value: "\(camera.frameRate) fps")
-        }
-        .padding(.vertical, 20)
-        .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(.white.opacity(0.20), lineWidth: 1.5))
-    }
-
-    private func parameter(title: String, value: String) -> some View {
-        Button {
-            activeSheet = .controls
-        } label: {
-            VStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.68))
-                Text(value)
-                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+            ForEach(CameraControlSection.allCases) { section in
+                Button {
+                    selectedControl = section
+                    activeSheet = .controls
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 18, weight: .medium))
+                            .frame(height: 21)
+                        Text(section.title)
+                            .font(.system(size: 9, weight: .medium))
+                    }
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(section.title)
             }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-    }
-
-    private var parameterDivider: some View {
-        Rectangle()
-            .fill(.white.opacity(0.22))
-            .frame(width: 1, height: 54)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 9)
+        .background(.black.opacity(0.54), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 1))
     }
 
     private var bottomBar: some View {
@@ -215,17 +214,18 @@ struct CameraScreen: View {
                 camera.refreshRecordings()
                 activeSheet = .media
             } label: {
-                VStack(spacing: 10) {
+                VStack(spacing: 5) {
                     Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 37, weight: .semibold))
-                        .frame(height: 42)
+                        .font(.system(size: 23, weight: .medium))
+                        .frame(height: 28)
                     Text("媒体")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 10, weight: .medium))
                 }
                 .foregroundStyle(.white)
-                .frame(width: 78)
+                .frame(width: 62, height: 62)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("媒体库")
 
             Spacer()
 
@@ -237,17 +237,17 @@ struct CameraScreen: View {
                 }
             } label: {
                 Circle()
-                    .stroke(.white, lineWidth: 5)
-                    .frame(width: 142, height: 142)
+                    .stroke(.white, lineWidth: 4)
+                    .frame(width: 78, height: 78)
                     .overlay {
                         if camera.isRecording {
-                            RoundedRectangle(cornerRadius: 9)
+                            RoundedRectangle(cornerRadius: 6)
                                 .fill(.red)
-                                .frame(width: 48, height: 48)
+                                .frame(width: 27, height: 27)
                         } else {
                             Circle()
                                 .fill(.red)
-                                .frame(width: 112, height: 112)
+                                .frame(width: 62, height: 62)
                         }
                     }
             }
@@ -258,30 +258,33 @@ struct CameraScreen: View {
             Spacer()
 
             Button {
+                selectedControl = .format
                 activeSheet = .controls
             } label: {
-                VStack(spacing: 10) {
+                VStack(spacing: 5) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 37, weight: .semibold))
-                        .frame(height: 42)
-                    Text("调整")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 23, weight: .medium))
+                        .frame(height: 28)
+                    Text("设置")
+                        .font(.system(size: 10, weight: .medium))
                 }
                 .foregroundStyle(.white)
-                .frame(width: 78)
+                .frame(width: 62, height: 62)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("录制设置")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 7)
     }
 
     private func roundButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 29, weight: .medium))
-                .frame(width: 78, height: 78)
-                .background(.black.opacity(0.22), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 1.5))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(.black.opacity(0.46), in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.16), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
