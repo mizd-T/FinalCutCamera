@@ -194,6 +194,10 @@ struct LandscapeCameraLayout: View {
             metricPill(label: "WB", value: "\(Int(camera.whiteBalanceKelvin.rounded()))K")
             metricPill(label: "ZOOM", value: String(format: "%.1f×", camera.zoomFactor))
 
+            exposureBiasSlider
+                .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
+                .disabled(camera.exposureMode != .automatic)
+
             Spacer(minLength: 0)
 
             Circle()
@@ -402,6 +406,42 @@ struct LandscapeCameraLayout: View {
                 .disabled(camera.isRecording)
             }
         }
+    }
+
+
+    private var exposureBiasSlider: some View {
+        GeometryReader { geometry in
+            let lower = camera.minimumExposureTargetBias
+            let upper = max(lower + 0.01, camera.maximumExposureTargetBias)
+            let fraction = min(max((camera.exposureTargetBias - lower) / (upper - lower), 0), 1)
+
+            ZStack {
+                Capsule()
+                    .fill(.white.opacity(0.18))
+                    .frame(width: 3)
+
+                Capsule()
+                    .fill(Color.green.opacity(0.86))
+                    .frame(width: 3, height: max(4, geometry.size.height * fraction))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 7, height: 7)
+                    .offset(y: (0.5 - fraction) * max(0, geometry.size.height - 8))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        let normalized = min(max(1 - gesture.location.y / max(geometry.size.height, 1), 0), 1)
+                        camera.setExposureTargetBias(lower + normalized * (upper - lower))
+                    }
+            )
+        }
+        .frame(width: 18, height: 84)
+        .accessibilityLabel("曝光补偿")
     }
 
     private func metricPill(label: String, value: String) -> some View {
