@@ -27,6 +27,11 @@ enum CameraFocusMode: String, CaseIterable, Identifiable {
     var title: String { self == .automatic ? "自动" : "手动" }
 }
 
+struct CameraLensOption: Identifiable, Hashable {
+    let id: String
+    let title: String
+}
+
 struct CameraFormatOption: Identifiable, Hashable {
     let id: Int
     let width: Int
@@ -71,6 +76,8 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var frameRate: Int = 30
     @Published private(set) var formatOptions: [CameraFormatOption] = []
     @Published private(set) var selectedFormatID: Int = 0
+    @Published private(set) var lensOptions: [CameraLensOption] = []
+    @Published private(set) var selectedLensID = "wide"
 
     private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
     private let movieOutput = AVCaptureMovieFileOutput()
@@ -78,6 +85,7 @@ final class CameraSession: NSObject, ObservableObject {
     private var audioInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
     private var activePosition: AVCaptureDevice.Position = .back
+    private var rearLensDevices: [String: AVCaptureDevice] = [:]
     private var isConfigured = false
     private var exposureIsManual = false
     private var whiteBalanceIsManual = false
@@ -184,24 +192,24 @@ final class CameraSession: NSObject, ObservableObject {
             guard let self, self.isConfigured, !self.movieOutput.isRecording else { return }
 
             let nextPosition: AVCaptureDevice.Position = self.activePosition == .back ? .front : .back
-            guard
-                let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: nextPosition),
-                let newInput = try? AVCaptureDeviceInput(device: device)
-            else {
-                self.publishStatus("当前设备没有可用的前置或后置广角摄像头。")
+            let device: AVCaptureDevice?
+            if nextPosition == .front {
+                device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
+            } else {
+                device = self.rearLensDevices["wide"]
+                    ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+            }
+            guard let device, let newInput = try? AVCaptureDeviceInput(device: device) else {
+                self.publishStatus("当前设备没有可用的摄像头。")
                 return
             }
 
             self.session.beginConfiguration()
             let oldInput = self.videoInput
-            if let oldInput {
-                self.session.removeInput(oldInput)
-            }
+            if let oldInput { self.session.removeInput(oldInput) }
 
             guard self.session.canAddInput(newInput) else {
-                if let oldInput, self.session.canAddInput(oldInput) {
-                    self.session.addInput(oldInput)
-                }
+                if let oldInput, self.session.canAddInput(oldInput) { self.session.addInput(oldInput) }
                 self.session.commitConfiguration()
                 self.publishStatus("切换摄像头失败，已保留原摄像头。")
                 return
@@ -216,6 +224,14 @@ final class CameraSession: NSObject, ObservableObject {
             self.focusIsManual = false
             self.session.commitConfiguration()
             self.applyDefaultFrameRate(to: device)
+            if nextPosition == .back {
+                self.refreshRearLensOptions(activeDevice: device)
+            } else {
+                DispatchQueue.main.async {
+                    self.lensOptions = []
+                    self.selectedLensID = ""
+                }
+            }
             self.publishDeviceSnapshot(device)
             DispatchQueue.main.async {
                 self.cameraPosition = nextPosition
@@ -225,6 +241,94 @@ final class CameraSession: NSObject, ObservableObject {
                 self.focusMode = .automatic
                 self.status = "摄像头已切换。"
             }
+        }
+    }
+
+    func switchRearLens(_ lensID: String) {
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured, self.activePosition == .back,
+                  !self.movieOutput.isRecording,
+                  let device = self.rearLensDevices[lensID],
+                  lensID != self.selectedLensID,
+                  let newInput = try? AVCaptureDeviceInput(device: device) else { return }
+
+            self.session.beginConfiguration()
+            let oldInput = self.videoInput
+            if let oldInput { self.session.removeInput(oldInput) }
+
+            guard self.session.canAddInput(newInput) else {
+                if let oldInput, self.session.canAddInput(oldInput) { self.session.addInput(oldInput) }
+                self.session.commitConfiguration()
+                self.publishStatus("切换镜头失败，已保留当前镜头。")
+                return
+            }
+
+            self.session.addInput(newInput)
+            self.videoInput = newInput
+            self.activeDevice = device
+            self.exposureIsManual = false
+            self.whiteBalanceIsManual = false
+            self.focusIsManual = false
+            self.session.commitConfiguration()
+            self.applyDefaultFrameRate(to: device)
+            self.publishDeviceSnapshot(device)
+            DispatchQueue.main.async {
+                self.selectedLensID = lensID
+                self.exposureMode = .automatic
+                self.whiteBalanceMode = .automatic
+                self.focusMode = .automatic
+                self.status = "已切换到\\(self.lensOptions.first(where: { $0.id == lensID })?.title ?? "后置镜头")。"
+            }
+        }
+    }
+
+    private func refreshRearLensOptions(activeDevice: AVCaptureDevice) {
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera],
+            mediaType: .video,
+            position: .back
+        )
+        let orderedTypes: [AVCaptureDevice.DeviceType] = [
+            .builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera
+        ]
+        let devices = discovery.devices.sorted {
+            orderedTypes.firstIndex(of: $0.deviceType) ?? orderedTypes.count <
+            orderedTypes.firstIndex(of: $1.deviceType) ?? orderedTypes.count
+        }
+        var mapped: [String: AVCaptureDevice] = [:]
+        let options = devices.compactMap { device -> CameraLensOption? in
+            let id: String
+            let title: String
+            switch device.deviceType {
+            case .builtInUltraWideCamera:
+                id = "ultraWide"
+                title = "13 mm"
+            case .builtInWideAngleCamera:
+                id = "wide"
+                title = "26 mm"
+            case .builtInTelephotoCamera:
+                id = "telephoto"
+                title = "52 mm"
+            default:
+                return nil
+            }
+            mapped[id] = device
+            return CameraLensOption(id: id, title: title)
+        }
+        rearLensDevices = mapped
+        let activeID = lensIdentifier(for: activeDevice) ?? "wide"
+        DispatchQueue.main.async {
+            self.lensOptions = options
+            self.selectedLensID = activeID
+        }
+    }
+
+    private func lensIdentifier(for device: AVCaptureDevice) -> String? {
+        switch device.deviceType {
+        case .builtInUltraWideCamera: return "ultraWide"
+        case .builtInWideAngleCamera: return "wide"
+        case .builtInTelephotoCamera: return "telephoto"
+        default: return nil
         }
     }
 
@@ -602,6 +706,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.isRunning = self.session.isRunning
                 self.status = self.isRunning ? "取景器已就绪。" : "相机启动失败。"
             }
+            self.refreshRearLensOptions(activeDevice: device)
             self.publishDeviceSnapshot(device)
             self.refreshRecordings()
         }
