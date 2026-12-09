@@ -20,40 +20,17 @@ struct CameraScreen: View {
                 Color.black.ignoresSafeArea()
 
                 if camera.authorizationGranted {
-                    CameraPreview(session: camera.session, onFocus: camera.focus(at:))
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { scale in
-                                    if !isZooming {
-                                        zoomAtGestureStart = camera.zoomFactor
-                                        isZooming = true
-                                    }
-                                    camera.setZoomFactor(zoomAtGestureStart * scale)
-                                }
-                                .onEnded { _ in isZooming = false }
-                        )
+                    if geometry.size.width > geometry.size.height {
+                        LandscapeCameraLayout(camera: camera) {
+                            camera.refreshRecordings()
+                            activeSheet = .media
+                        }
+                    } else {
+                        portraitCamera(in: geometry)
+                    }
                 } else {
                     permissionView
                 }
-
-                VStack(spacing: 0) {
-                    topBar
-                        .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
-
-                    Spacer(minLength: 12)
-
-                    if camera.lensOptions.count > 1 {
-                        lensSelector
-                            .padding(.bottom, 18)
-                    }
-
-                    Spacer(minLength: 8)
-                    bottomBar
-                        .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
-                }
-                .padding(.horizontal, 18)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
@@ -76,6 +53,43 @@ struct CameraScreen: View {
                     .presentationCornerRadius(24)
             }
         }
+    }
+
+    private func portraitCamera(in geometry: GeometryProxy) -> some View {
+        ZStack {
+            CameraPreview(session: camera.session, onFocus: camera.focus(at:))
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            if !isZooming {
+                                zoomAtGestureStart = camera.zoomFactor
+                                isZooming = true
+                            }
+                            camera.setZoomFactor(zoomAtGestureStart * scale)
+                        }
+                        .onEnded { _ in isZooming = false }
+                )
+
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
+
+                Spacer(minLength: 12)
+
+                if camera.lensOptions.count > 1 {
+                    lensSelector
+                        .padding(.bottom, 18)
+                }
+
+                Spacer(minLength: 8)
+                bottomBar
+                    .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
+            }
+            .padding(.horizontal, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var permissionView: some View {
@@ -136,9 +150,9 @@ struct CameraScreen: View {
 
     private var exposureSummary: String {
         let shutter = camera.shutterSeconds > 0
-            ? "1/\\(Int((1 / camera.shutterSeconds).rounded()))"
+            ? "1/\(Int((1 / camera.shutterSeconds).rounded()))"
             : "—"
-        return "ISO \\(Int(camera.iso.rounded())) · \\(shutter)"
+        return "ISO \(Int(camera.iso.rounded())) · \(shutter)"
     }
 
     private func statusIndicator(title: String, value: String, section: CameraControlSection) -> some View {
