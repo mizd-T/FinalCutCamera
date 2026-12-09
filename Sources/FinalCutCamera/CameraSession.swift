@@ -53,6 +53,8 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var focusPosition: Double = 0.5
     @Published private(set) var zoomFactor: Double = 1
     @Published private(set) var maximumZoomFactor: Double = 6
+    @Published private(set) var supportedFrameRates: [Int] = [30]
+    @Published private(set) var frameRate: Int = 30
 
     private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
     private let movieOutput = AVCaptureMovieFileOutput()
@@ -413,6 +415,34 @@ final class CameraSession: NSObject, ObservableObject {
         }
     }
 
+    func setFrameRate(_ framesPerSecond: Int) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice, !self.movieOutput.isRecording else { return }
+            let isSupported = device.activeFormat.videoSupportedFrameRateRanges.contains {
+                Double(framesPerSecond) >= $0.minFrameRate &&
+                Double(framesPerSecond) <= $0.maxFrameRate
+            }
+            guard isSupported, framesPerSecond > 0 else {
+                self.publishStatus("当前摄像头格式不支持 \(framesPerSecond) fps。")
+                return
+            }
+
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                let duration = CMTime(value: 1, timescale: CMTimeScale(framesPerSecond))
+                device.activeVideoMinFrameDuration = duration
+                device.activeVideoMaxFrameDuration = duration
+                DispatchQueue.main.async {
+                    self.frameRate = framesPerSecond
+                    self.status = "帧率已设置为 \(framesPerSecond) fps。"
+                }
+            } catch {
+                self.publishStatus("帧率设置失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
     func setZoomFactor(_ value: Double) {
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice else { return }
@@ -544,6 +574,20 @@ final class CameraSession: NSObject, ObservableObject {
         let newShutter = max(minShutter, device.exposureDuration.seconds)
         let newFocus = Double(device.lensPosition)
         let newZoom = Double(device.videoZoomFactor)
+        let standardRates = [24, 25, 30, 48, 50, 60, 100, 120, 200, 240]
+        let availableRates = standardRates.filter { fps in
+            device.activeFormat.videoSupportedFrameRateRanges.contains {
+                Double(fps) >= $0.minFrameRate && Double(fps) <= $0.maxFrameRate
+            }
+        }
+        let currentDuration = device.activeVideoMinFrameDuration.seconds
+        let currentFPS = currentDuration.isFinite && currentDuration > 0
+            ? Int((1.0 / currentDuration).rounded())
+            : 30
+        let resolvedRates = availableRates.isEmpty ? [currentFPS] : availableRates
+        let resolvedFPS = resolvedRates.min(by: {
+            abs($0 - currentFPS) < abs($1 - currentFPS)
+        }) ?? currentFPS
 
         DispatchQueue.main.async {
             self.minimumISO = minISO
@@ -556,6 +600,8 @@ final class CameraSession: NSObject, ObservableObject {
             self.focusPosition = newFocus
             self.maximumZoomFactor = max(1, maxZoom)
             self.zoomFactor = newZoom
+            self.supportedFrameRates = resolvedRates
+            self.frameRate = resolvedFPS
         }
     }
 
