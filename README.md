@@ -13,7 +13,8 @@ Build an original implementation of the major professional video-capture workflo
 - Rear/front wide-camera switching.
 - Tap-to-focus and tap-to-meter using the preview layer's device-coordinate conversion.
 - Pinch zoom and a zoom control.
-- Device-reported frame-rate choices; only rates supported by the active camera format are offered.
+- Device-reported capture-format choices, including resolution and HDR-capable format metadata; only formats supported by the active camera are offered.
+- Frame-rate choices are refreshed after format changes and constrained to the selected format's supported ranges.
 - Manual/automatic exposure selection with ISO and shutter-duration controls.
 - Manual/automatic white balance with Kelvin adjustment.
 - Manual/automatic focus with lens-position control.
