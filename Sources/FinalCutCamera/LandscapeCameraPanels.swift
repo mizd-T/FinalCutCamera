@@ -1,0 +1,530 @@
+import SwiftUI
+
+struct LandscapeMonitorPanel: View {
+    @Binding var page: Int
+    @Binding var waveformEnabled: Bool
+    @Binding var peakingEnabled: Bool
+    @Binding var falseColorEnabled: Bool
+    @Binding var zebraEnabled: Bool
+    @Binding var cropEnabled: Bool
+    @Binding var aspectGuidesEnabled: Bool
+    @Binding var gridEnabled: Bool
+    @Binding var levelEnabled: Bool
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 11) {
+            HStack {
+                Text("监视")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .frame(width: 34, height: 34)
+                        .background(.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if page == 0 {
+                monitorOption(
+                    "直方图或波形图",
+                    symbol: "chart.bar.xaxis",
+                    isOn: $waveformEnabled
+                )
+                HStack(spacing: 9) {
+                    monitorOption("峰值", symbol: "scope", isOn: $peakingEnabled)
+                    monitorOption("假彩色", symbol: "circle.grid.3x3.fill", isOn: $falseColorEnabled)
+                }
+                HStack(spacing: 9) {
+                    monitorOption("斑马纹", symbol: "line.3.horizontal", isOn: $zebraEnabled)
+                    monitorOption("裁剪", symbol: "waveform.path", isOn: $cropEnabled)
+                }
+            } else {
+                monitorOption(
+                    "宽高比参考线",
+                    symbol: "viewfinder",
+                    isOn: $aspectGuidesEnabled
+                )
+                monitorOption(
+                    "网格叠层",
+                    symbol: "grid",
+                    isOn: $gridEnabled
+                )
+                monitorOption(
+                    "水平仪",
+                    symbol: "level",
+                    isOn: $levelEnabled
+                )
+            }
+
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(page == 0 ? .white.opacity(0.85) : .white.opacity(0.28))
+                    .frame(width: 7, height: 7)
+                Circle()
+                    .fill(page == 1 ? .white.opacity(0.85) : .white.opacity(0.28))
+                    .frame(width: 7, height: 7)
+            }
+            .padding(.top, 1)
+        }
+        .padding(15)
+        .background {
+            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .fill(Color(red: 0.13, green: 0.105, blue: 0.105).opacity(0.78))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .stroke(.white.opacity(0.08), lineWidth: 1)
+                }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func monitorOption(
+        _ title: String,
+        symbol: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isOn.wrappedValue ? .black : .white.opacity(0.76))
+                    .frame(width: 36, height: 36)
+                    .background(isOn.wrappedValue ? Color.yellow : Color.white.opacity(0.075), in: Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text(isOn.wrappedValue ? "打开" : "关闭")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.52))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 58)
+            .background(.white.opacity(0.055), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct LandscapeControlsPanel: View {
+    @ObservedObject var camera: CameraSession
+    @Binding var selectedSection: CameraControlSection
+    let onClose: () -> Void
+
+    @State private var showModeMenu = false
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 8) {
+                Capsule()
+                    .fill(.white.opacity(0.3))
+                    .frame(width: 43, height: 5)
+                    .padding(.top, 1)
+
+                HStack(spacing: 8) {
+                    Button {
+                        if hasAutomaticMode {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showModeMenu.toggle()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isAutomatic ? "a.circle" : "m.circle")
+                                .font(.system(size: 14, weight: .medium))
+                            Text(modeTitle)
+                                .font(.system(size: 13, weight: .semibold))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                                .opacity(hasAutomaticMode ? 0.7 : 0)
+                        }
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 11)
+                        .frame(height: 34)
+                        .background(.white.opacity(0.09), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!hasAutomaticMode)
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        selectedSection = .format
+                        showModeMenu = false
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                controlContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                HStack(spacing: 0) {
+                    controlTab(.whiteBalance, symbol: "camera.filters", title: "白平衡")
+                    controlTab(.exposure, symbol: "camera.aperture", title: "曝光")
+                    controlTab(.focus, symbol: "viewfinder", title: "对焦")
+                    controlTab(.zoom, symbol: "plus.magnifyingglass", title: "缩放")
+                }
+                .frame(height: 42)
+            }
+            .padding(.horizontal, 13)
+            .padding(.bottom, 9)
+
+            if showModeMenu && hasAutomaticMode {
+                VStack(spacing: 0) {
+                    modeChoice(isAuto: true)
+                    modeChoice(isAuto: false)
+                }
+                .padding(6)
+                .frame(width: 150)
+                .background {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color(red: 0.16, green: 0.14, blue: 0.14).opacity(0.86))
+                        }
+                }
+                .offset(x: 8, y: 45)
+                .zIndex(2)
+            }
+        }
+        .background {
+            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .fill(Color(red: 0.105, green: 0.09, blue: 0.09).opacity(0.87))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .stroke(.white.opacity(0.08), lineWidth: 1)
+                }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var controlContent: some View {
+        switch selectedSection {
+        case .exposure:
+            if camera.exposureMode == .manual {
+                HStack(spacing: 8) {
+                    LandscapeValueDial(
+                        title: "快门",
+                        valueText: shutterLabel,
+                        value: Binding(get: { camera.shutterSeconds }, set: { camera.setShutterDuration($0) }),
+                        range: camera.minimumShutterSeconds...max(camera.minimumShutterSeconds + 0.0001, camera.maximumShutterSeconds)
+                    )
+                    LandscapeValueDial(
+                        title: "ISO",
+                        valueText: String(format: "%.0f", camera.iso),
+                        value: Binding(get: { camera.iso }, set: { camera.setISO($0) }),
+                        range: camera.minimumISO...max(camera.minimumISO + 1, camera.maximumISO),
+                        step: 1
+                    )
+                }
+            } else {
+                autoSummary(
+                    title: "自动曝光",
+                    value: "ISO \(Int(camera.iso.rounded())) · \(shutterLabel)"
+                )
+            }
+
+        case .whiteBalance:
+            if camera.whiteBalanceMode == .manual {
+                LandscapeValueDial(
+                    title: "色温",
+                    valueText: String(format: "%.0f K", camera.whiteBalanceKelvin),
+                    value: Binding(get: { camera.whiteBalanceKelvin }, set: { camera.setWhiteBalanceKelvin($0) }),
+                    range: 2000...10000,
+                    step: 50
+                )
+            } else {
+                autoSummary(title: "自动白平衡", value: String(format: "%.0f K", camera.whiteBalanceKelvin))
+            }
+
+        case .focus:
+            if camera.focusMode == .manual {
+                LandscapeValueDial(
+                    title: "对焦",
+                    valueText: String(format: "%.2f", camera.focusPosition),
+                    value: Binding(get: { camera.focusPosition }, set: { camera.setFocusPosition($0) }),
+                    range: 0...1,
+                    step: 0.01
+                )
+            } else {
+                autoSummary(title: "自动对焦", value: "轻点取景画面选择焦点")
+            }
+
+        case .zoom:
+            VStack(spacing: 6) {
+                HStack {
+                    Text("镜头：\(selectedLensTitle)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.58))
+                    Spacer()
+                    Text(String(format: "%.1f×", camera.zoomFactor))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.76))
+                }
+                LandscapeValueDial(
+                    title: "平滑缩放",
+                    valueText: String(format: "%.2f×", camera.zoomFactor),
+                    value: Binding(get: { camera.zoomFactor }, set: { camera.setZoomFactor($0) }),
+                    range: 1...max(1.01, camera.maximumZoomFactor),
+                    step: 0.01
+                )
+            }
+
+        case .format:
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("分辨率")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("分辨率", selection: Binding(
+                        get: { camera.selectedFormatID },
+                        set: { camera.setCaptureFormat($0) }
+                    )) {
+                        ForEach(camera.formatOptions) { option in
+                            Text(option.title).tag(option.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .disabled(camera.isRecording || camera.formatOptions.isEmpty)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("帧率")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("帧率", selection: Binding(
+                        get: { camera.frameRate },
+                        set: { camera.setFrameRate($0) }
+                    )) {
+                        ForEach(camera.supportedFrameRates, id: \.self) { fps in
+                            Text("\(fps) fps").tag(fps)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .disabled(camera.isRecording)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        }
+    }
+
+    private func controlTab(_ section: CameraControlSection, symbol: String, title: String) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.16)) {
+                selectedSection = section
+                showModeMenu = false
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .medium))
+                Text(title)
+                    .font(.system(size: 10, weight: selectedSection == section ? .semibold : .regular))
+                Capsule()
+                    .fill(selectedSection == section ? Color.yellow : Color.clear)
+                    .frame(width: 16, height: 2)
+            }
+            .foregroundStyle(selectedSection == section ? .white : .white.opacity(0.48))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func modeChoice(isAuto: Bool) -> some View {
+        Button {
+            setAutomatic(isAuto)
+            withAnimation(.easeOut(duration: 0.16)) {
+                showModeMenu = false
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: isAuto ? "a.circle" : "m.circle")
+                    .font(.system(size: 14, weight: .medium))
+                Text(isAuto ? "自动" : "手动")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                if isAutomatic == isAuto {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                }
+            }
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 10)
+            .frame(height: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func autoSummary(title: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "a.circle")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white.opacity(0.78))
+                .frame(width: 38, height: 38)
+                .background(.white.opacity(0.07), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                Text(value)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.54))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 64)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var hasAutomaticMode: Bool {
+        selectedSection == .exposure || selectedSection == .whiteBalance || selectedSection == .focus
+    }
+
+    private var isAutomatic: Bool {
+        switch selectedSection {
+        case .exposure: return camera.exposureMode == .automatic
+        case .whiteBalance: return camera.whiteBalanceMode == .automatic
+        case .focus: return camera.focusMode == .automatic
+        case .zoom, .format: return false
+        }
+    }
+
+    private var modeTitle: String {
+        if selectedSection == .zoom { return "平滑缩放" }
+        if selectedSection == .format { return "视频格式" }
+        return isAutomatic ? "自动" : "手动"
+    }
+
+    private var selectedLensTitle: String {
+        camera.lensOptions.first(where: { $0.id == camera.selectedLensID })?.title ?? "当前镜头"
+    }
+
+    private var shutterLabel: String {
+        let seconds = max(camera.shutterSeconds, 0.0001)
+        return seconds < 1
+            ? "1/\(Int((1 / seconds).rounded()))"
+            : String(format: "%.2f 秒", seconds)
+    }
+
+    private func setAutomatic(_ automatic: Bool) {
+        switch selectedSection {
+        case .exposure:
+            camera.setExposureMode(automatic ? .automatic : .manual)
+        case .whiteBalance:
+            camera.setWhiteBalanceMode(automatic ? .automatic : .manual)
+        case .focus:
+            camera.setFocusMode(automatic ? .automatic : .manual)
+        case .zoom, .format:
+            break
+        }
+    }
+}
+
+private struct LandscapeValueDial: View {
+    let title: String
+    let valueText: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double? = nil
+
+    private var fraction: Double {
+        min(max((value - range.lowerBound) / max(range.upperBound - range.lowerBound, 0.000001), 0), 1)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.67))
+                Spacer(minLength: 3)
+                Text(valueText)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.yellow)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+
+            GeometryReader { geometry in
+                ZStack {
+                    HStack(spacing: 7) {
+                        ForEach(0..<25, id: \.self) { index in
+                            Capsule()
+                                .fill(.white.opacity(index.isMultiple(of: 5) ? 0.58 : 0.25))
+                                .frame(width: 1, height: index.isMultiple(of: 5) ? 20 : 10)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.horizontal, 3)
+
+                    Capsule()
+                        .fill(.yellow)
+                        .frame(width: 2, height: 30)
+                        .offset(x: (fraction - 0.5) * max(0, geometry.size.width - 4))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { gesture in
+                            let normalized = min(max(gesture.location.x / max(geometry.size.width, 1), 0), 1)
+                            var next = range.lowerBound + normalized * (range.upperBound - range.lowerBound)
+                            if let step {
+                                next = (next / step).rounded() * step
+                            }
+                            value = min(max(next, range.lowerBound), range.upperBound)
+                        }
+                )
+            }
+            .frame(height: 36)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+}
