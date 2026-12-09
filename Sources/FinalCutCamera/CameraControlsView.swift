@@ -8,6 +8,16 @@ struct CameraControlsView: View {
         NavigationStack {
             Form {
                 Section("录制格式") {
+                    Picker("分辨率 / HDR", selection: Binding(
+                        get: { camera.selectedFormatID },
+                        set: { camera.setCaptureFormat($0) }
+                    )) {
+                        ForEach(camera.formatOptions) { option in
+                            Text(option.title).tag(option.id)
+                        }
+                    }
+                    .disabled(camera.isRecording || camera.formatOptions.isEmpty)
+
                     Picker("帧率", selection: Binding(
                         get: { camera.frameRate },
                         set: { camera.setFrameRate($0) }
@@ -18,7 +28,7 @@ struct CameraControlsView: View {
                     }
                     .disabled(camera.isRecording)
 
-                    Text("仅显示当前摄像头和当前视频格式实际支持的帧率。")
+                    Text("格式与帧率均来自当前摄像头的实际能力。切换分辨率后，帧率会自动调整到新格式支持的值。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
