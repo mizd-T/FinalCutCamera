@@ -84,7 +84,7 @@ struct LandscapeCameraLayout: View {
                         .stroke(Color.red.opacity(0.92), lineWidth: 2)
                         .allowsHitTesting(false)
 
-                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                    TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
                         Text(recordingTime(at: timeline.date))
                             .font(.system(size: 15, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
@@ -180,11 +180,14 @@ struct LandscapeCameraLayout: View {
 
     private func recordingTime(at date: Date) -> String {
         guard let recordingStartedAt else { return "00:00:00" }
-        let elapsed = max(0, Int(date.timeIntervalSince(recordingStartedAt)))
-        let hours = elapsed / 3600
-        let minutes = (elapsed % 3600) / 60
-        let seconds = elapsed % 60
-        return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+        let fps = max(camera.frameRate, 1)
+        let totalFrames = max(0, Int(date.timeIntervalSince(recordingStartedAt) * Double(fps)))
+        let totalSeconds = totalFrames / fps
+        let frames = totalFrames % fps
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let seconds = totalSeconds % 60
+        return String(format: "%02d:%02d:%02d:%02d", hours, minutes, seconds, frames)
     }
 
     private var leftStatusRail: some View {
