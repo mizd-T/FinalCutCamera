@@ -100,40 +100,37 @@ struct CameraScreen: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
+        HStack(spacing: 12) {
+            roundButton("square.stack.3d.up") {
+                camera.refreshRecordings()
+                activeSheet = .media
+            }
+            .accessibilityLabel("媒体库")
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 8) {
                 Circle()
                     .fill(camera.isRecording ? Color.red : (camera.isRunning ? Color.green : Color.gray))
                     .frame(width: 6, height: 6)
-                Text(camera.isRecording ? "REC" : (camera.isRunning ? "READY" : "CAMERA"))
+                Text(formatSummary)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .tracking(1)
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-            .padding(.horizontal, 11)
-            .frame(height: 38)
-            .background(.black.opacity(0.42), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(.black.opacity(0.58), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 1))
 
-            Spacer(minLength: 8)
-
-            Text(formatSummary)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, 13)
-                .frame(height: 38)
-                .background(.black.opacity(0.52), in: Capsule())
-                .overlay(Capsule().stroke(.white.opacity(0.13), lineWidth: 1))
-
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
 
             roundButton("slider.horizontal.3") {
                 selectedControl = .exposure
                 activeSheet = .controls
             }
-            .accessibilityLabel("调整")
+            .accessibilityLabel("相机设置")
 
             roundButton("camera.rotate") {
                 camera.switchCamera()
@@ -153,59 +150,62 @@ struct CameraScreen: View {
     }
 
     private var lensSelector: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 18) {
             ForEach(camera.lensOptions) { lens in
                 Button {
                     camera.switchRearLens(lens.id)
                 } label: {
                     Text(lens.title)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(camera.selectedLensID == lens.id ? .black : .white)
-                        .padding(.horizontal, 13)
-                        .frame(height: 31)
-                        .background {
-                            if camera.selectedLensID == lens.id {
-                                Capsule().fill(Color.yellow)
-                            }
-                        }
-                        .contentShape(Capsule())
+                        .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.72))
+                        .frame(minWidth: 40, minHeight: 34)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(camera.isRecording)
             }
         }
-        .padding(5)
-        .background(.black.opacity(0.56), in: Capsule())
+        .padding(.horizontal, 13)
+        .padding(.vertical, 5)
+        .background(.black.opacity(0.58), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
     }
 
     private var adjustmentRail: some View {
         HStack(spacing: 0) {
-            ForEach(CameraControlSection.allCases) { section in
-                Button {
-                    selectedControl = section
-                    activeSheet = .controls
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: section.symbol)
-                            .font(.system(size: 18, weight: .medium))
-                            .frame(height: 21)
-                        Text(section.title)
-                            .font(.system(size: 9, weight: .medium))
-                    }
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(section.title)
-            }
+            adjustmentItem(section: .exposure, value: "ISO \(Int(camera.iso.rounded()))")
+            adjustmentItem(section: .whiteBalance, value: String(format: "%.0f K", camera.whiteBalanceKelvin))
+            adjustmentItem(section: .focus, value: camera.focusMode == .automatic ? "自动" : "手动")
+            adjustmentItem(section: .zoom, value: String(format: "%.1f×", camera.zoomFactor))
+            adjustmentItem(section: .format, value: "\(camera.frameRate) fps")
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 9)
-        .background(.black.opacity(0.54), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 1))
+        .padding(.horizontal, 5)
+        .padding(.vertical, 8)
+        .background(.black.opacity(0.60), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
+    }
+
+    private func adjustmentItem(section: CameraControlSection, value: String) -> some View {
+        Button {
+            selectedControl = section
+            activeSheet = .controls
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: section.symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(height: 20)
+                Text(value)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(.white.opacity(0.94))
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(section.title)，\(value)")
     }
 
     private var bottomBar: some View {
