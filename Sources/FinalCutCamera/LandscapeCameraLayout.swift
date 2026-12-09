@@ -23,6 +23,7 @@ struct LandscapeCameraLayout: View {
     @State private var levelEnabled = false
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
+    @State private var recordingStartedAt: Date?
 
     var body: some View {
         GeometryReader { geometry in
@@ -44,6 +45,9 @@ struct LandscapeCameraLayout: View {
         }
         .background(Color.black)
         .preferredColorScheme(.dark)
+        .onChange(of: camera.isRecording) { _, isRecording in
+            recordingStartedAt = isRecording ? Date() : nil
+        }
     }
 
     private var viewfinder: some View {
@@ -74,6 +78,25 @@ struct LandscapeCameraLayout: View {
 
                 monitorOverlays
                     .allowsHitTesting(false)
+
+                if camera.isRecording {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .stroke(Color.red.opacity(0.92), lineWidth: 2)
+                        .allowsHitTesting(false)
+
+                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                        Text(recordingTime(at: timeline.date))
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.red.opacity(0.82), in: Capsule())
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 10)
+                    }
+                    .allowsHitTesting(false)
+                }
 
                 VStack {
                     HStack {
@@ -149,8 +172,19 @@ struct LandscapeCameraLayout: View {
                 }
             }
             .frame(width: previewWidth, height: previewHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+
+    private func recordingTime(at date: Date) -> String {
+        guard let recordingStartedAt else { return "00:00:00" }
+        let elapsed = max(0, Int(date.timeIntervalSince(recordingStartedAt)))
+        let hours = elapsed / 3600
+        let minutes = (elapsed % 3600) / 60
+        let seconds = elapsed % 60
+        return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
     }
 
     private var leftStatusRail: some View {
