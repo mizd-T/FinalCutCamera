@@ -292,23 +292,44 @@ struct CameraControlsView: View {
                     .foregroundStyle(.yellow)
                     .monospacedDigit()
             }
-            Group {
-                if let step {
-                    Slider(value: value, in: range, step: step)
-                } else {
-                    Slider(value: value, in: range)
+            GeometryReader { geometry in
+                let fraction = min(max((value.wrappedValue - range.lowerBound) / max(range.upperBound - range.lowerBound, 0.000001), 0), 1)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.13))
+                        .frame(height: 2)
+                        .padding(.horizontal, 3)
+
+                    HStack(spacing: 0) {
+                        ForEach(0..<31, id: \.self) { index in
+                            Rectangle()
+                                .fill(.white.opacity(index.isMultiple(of: 5) ? 0.52 : 0.23))
+                                .frame(width: 1, height: index.isMultiple(of: 5) ? 13 : 7)
+                            if index < 30 { Spacer(minLength: 0) }
+                        }
+                    }
+                    .padding(.horizontal, 3)
+
+                    Capsule()
+                        .fill(.yellow)
+                        .frame(width: 3, height: 30)
+                        .offset(x: max(0, min(geometry.size.width - 3, fraction * (geometry.size.width - 3))))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { gesture in
+                            let normalized = min(max(gesture.location.x / max(geometry.size.width, 1), 0), 1)
+                            var next = range.lowerBound + normalized * (range.upperBound - range.lowerBound)
+                            if let step {
+                                next = (next / step).rounded() * step
+                            }
+                            value.wrappedValue = min(max(next, range.lowerBound), range.upperBound)
+                        }
+                )
             }
-            .tint(.yellow)
-            HStack(spacing: 0) {
-                ForEach(0..<11, id: \.self) { index in
-                    Rectangle()
-                        .fill(.white.opacity(index.isMultiple(of: 5) ? 0.34 : 0.16))
-                        .frame(width: 1, height: index.isMultiple(of: 5) ? 9 : 5)
-                    if index < 10 { Spacer(minLength: 0) }
-                }
-            }
-            .padding(.horizontal, 2)
+            .frame(height: 42)
         }
         .padding(15)
         .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
