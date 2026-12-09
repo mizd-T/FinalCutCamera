@@ -1,137 +1,325 @@
 import SwiftUI
 
+enum CameraControlSection: String, CaseIterable, Identifiable {
+    case exposure
+    case whiteBalance
+    case focus
+    case zoom
+    case format
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .exposure: return "曝光"
+        case .whiteBalance: return "白平衡"
+        case .focus: return "对焦"
+        case .zoom: return "变焦"
+        case .format: return "格式"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .exposure: return "sun.max"
+        case .whiteBalance: return "camera.filters"
+        case .focus: return "viewfinder"
+        case .zoom: return "plus.magnifyingglass"
+        case .format: return "video"
+        }
+    }
+}
+
 struct CameraControlsView: View {
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject var camera: CameraSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedSection: CameraControlSection
+
+    init(camera: CameraSession, initialSection: CameraControlSection = .exposure) {
+        self.camera = camera
+        _selectedSection = State(initialValue: initialSection)
+    }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("录制格式") {
-                    Picker("分辨率 / HDR", selection: Binding(
-                        get: { camera.selectedFormatID },
-                        set: { camera.setCaptureFormat($0) }
-                    )) {
-                        ForEach(camera.formatOptions) { option in
-                            Text(option.title).tag(option.id)
-                        }
-                    }
-                    .disabled(camera.isRecording || camera.formatOptions.isEmpty)
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(.white.opacity(0.32))
+                .frame(width: 36, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 14)
 
-                    Picker("帧率", selection: Binding(
-                        get: { camera.frameRate },
-                        set: { camera.setFrameRate($0) }
-                    )) {
-                        ForEach(camera.supportedFrameRates, id: \.self) { fps in
-                            Text("\(fps) fps").tag(fps)
-                        }
-                    }
-                    .disabled(camera.isRecording)
-
-                    Text("格式与帧率均来自当前摄像头的实际能力。切换分辨率后，帧率会自动调整到新格式支持的值。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                Section("曝光") {
-                    Picker("曝光模式", selection: Binding(
-                        get: { camera.exposureMode },
-                        set: { camera.setExposureMode($0) }
-                    )) {
-                        ForEach(CameraExposureMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    valueRow("ISO", value: String(format: "%.0f", camera.iso))
-                    Slider(
-                        value: Binding(get: { camera.iso }, set: { camera.setISO($0) }),
-                        in: camera.minimumISO...max(camera.minimumISO + 1, camera.maximumISO)
-                    )
-                    .disabled(camera.exposureMode != .manual)
-
-                    valueRow("快门", value: shutterLabel)
-                    Slider(
-                        value: Binding(get: { camera.shutterSeconds }, set: { camera.setShutterDuration($0) }),
-                        in: camera.minimumShutterSeconds...max(camera.minimumShutterSeconds + 0.0001, camera.maximumShutterSeconds)
-                    )
-                    .disabled(camera.exposureMode != .manual)
-                }
-
-                Section("白平衡") {
-                    Picker("白平衡模式", selection: Binding(
-                        get: { camera.whiteBalanceMode },
-                        set: { camera.setWhiteBalanceMode($0) }
-                    )) {
-                        ForEach(CameraWhiteBalanceMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    valueRow("色温", value: String(format: "%.0f K", camera.whiteBalanceKelvin))
-                    Slider(
-                        value: Binding(get: { camera.whiteBalanceKelvin }, set: { camera.setWhiteBalanceKelvin($0) }),
-                        in: 2000...10000,
-                        step: 50
-                    )
-                    .disabled(camera.whiteBalanceMode != .manual)
-                }
-
-                Section("对焦与变焦") {
-                    Picker("对焦模式", selection: Binding(
-                        get: { camera.focusMode },
-                        set: { camera.setFocusMode($0) }
-                    )) {
-                        ForEach(CameraFocusMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    valueRow("焦点位置", value: String(format: "%.2f", camera.focusPosition))
-                    Slider(
-                        value: Binding(get: { camera.focusPosition }, set: { camera.setFocusPosition($0) }),
-                        in: 0...1
-                    )
-                    .disabled(camera.focusMode != .manual)
-
-                    valueRow("变焦", value: String(format: "%.1f×", camera.zoomFactor))
-                    Slider(
-                        value: Binding(get: { camera.zoomFactor }, set: { camera.setZoomFactor($0) }),
-                        in: 1...max(1.01, camera.maximumZoomFactor)
-                    )
-                }
-
-                Section("设备状态") {
-                    LabeledContent("摄像头", value: camera.deviceName)
-                    LabeledContent("状态", value: camera.isRunning ? "运行中" : "未运行")
-                    LabeledContent("录制", value: camera.isRecording ? "录制中" : "未录制")
-                    Text(camera.status)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            HStack {
+                Text("调整")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button("完成") { dismiss() }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.yellow)
             }
-            .navigationTitle("拍摄控制")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CameraControlSection.allCases) { section in
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                selectedSection = section
+                            }
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: section.symbol)
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text(section.title)
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundStyle(selectedSection == section ? .black : .white.opacity(0.9))
+                            .padding(.horizontal, 13)
+                            .frame(height: 34)
+                            .background {
+                                Capsule().fill(selectedSection == section ? Color.yellow : Color.white.opacity(0.09))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 20)
+            }
+            .padding(.bottom, 18)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    sectionContent
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 2)
+                .padding(.bottom, 30)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(red: 0.035, green: 0.035, blue: 0.04))
         .preferredColorScheme(.dark)
     }
 
-    private func valueRow(_ title: String, value: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(value)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var sectionContent: some View {
+        switch selectedSection {
+        case .exposure:
+            modePicker(
+                title: "曝光模式",
+                selection: Binding(
+                    get: { camera.exposureMode },
+                    set: { camera.setExposureMode($0) }
+                )
+            )
+            if camera.exposureMode == .manual {
+                ruler(
+                    title: "ISO",
+                    valueText: String(format: "%.0f", camera.iso),
+                    value: Binding(get: { camera.iso }, set: { camera.setISO($0) }),
+                    range: camera.minimumISO...max(camera.minimumISO + 1, camera.maximumISO),
+                    step: 1
+                )
+                ruler(
+                    title: "快门",
+                    valueText: shutterLabel,
+                    value: Binding(get: { camera.shutterSeconds }, set: { camera.setShutterDuration($0) }),
+                    range: camera.minimumShutterSeconds...max(camera.minimumShutterSeconds + 0.0001, camera.maximumShutterSeconds)
+                )
+            } else {
+                helperText("自动曝光已启用。轻点取景画面可对主体进行对焦与测光。")
+            }
+
+        case .whiteBalance:
+            modePicker(
+                title: "白平衡",
+                selection: Binding(
+                    get: { camera.whiteBalanceMode },
+                    set: { camera.setWhiteBalanceMode($0) }
+                )
+            )
+            if camera.whiteBalanceMode == .manual {
+                ruler(
+                    title: "色温",
+                    valueText: String(format: "%.0f K", camera.whiteBalanceKelvin),
+                    value: Binding(get: { camera.whiteBalanceKelvin }, set: { camera.setWhiteBalanceKelvin($0) }),
+                    range: 2000...10000,
+                    step: 50
+                )
+            } else {
+                helperText("自动白平衡已启用。")
+            }
+
+        case .focus:
+            modePicker(
+                title: "对焦模式",
+                selection: Binding(
+                    get: { camera.focusMode },
+                    set: { camera.setFocusMode($0) }
+                )
+            )
+            if camera.focusMode == .manual {
+                ruler(
+                    title: "镜头位置",
+                    valueText: String(format: "%.2f", camera.focusPosition),
+                    value: Binding(get: { camera.focusPosition }, set: { camera.setFocusPosition($0) }),
+                    range: 0...1,
+                    step: 0.01
+                )
+            } else {
+                helperText("自动对焦已启用。轻点画面设置焦点；长按锁定焦点的功能尚未实现。")
+            }
+
+        case .zoom:
+            ruler(
+                title: "变焦",
+                valueText: String(format: "%.2f×", camera.zoomFactor),
+                value: Binding(get: { camera.zoomFactor }, set: { camera.setZoomFactor($0) }),
+                range: 1...max(1.01, camera.maximumZoomFactor),
+                step: 0.01
+            )
+            helperText("也可以在取景画面上使用双指手势进行连续变焦。")
+
+        case .format:
+            VStack(alignment: .leading, spacing: 12) {
+                Text("视频格式")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                Picker("分辨率", selection: Binding(
+                    get: { camera.selectedFormatID },
+                    set: { camera.setCaptureFormat($0) }
+                )) {
+                    ForEach(camera.formatOptions) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+                .disabled(camera.isRecording || camera.formatOptions.isEmpty)
+
+                Rectangle()
+                    .fill(.white.opacity(0.1))
+                    .frame(height: 1)
+
+                Text("帧率")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                Picker("帧率", selection: Binding(
+                    get: { camera.frameRate },
+                    set: { camera.setFrameRate($0) }
+                )) {
+                    ForEach(camera.supportedFrameRates, id: \.self) { fps in
+                        Text("\(fps) fps").tag(fps)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .tint(.yellow)
+                .disabled(camera.isRecording)
+                helperText("这里只显示当前摄像头和所选格式实际支持的分辨率与帧率。")
+            }
+            .padding(16)
+            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+    }
+
+    private func modePicker(
+        title: String,
+        selection: Binding<CameraExposureMode>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.62))
+            Picker(title, selection: selection) {
+                Text("自动").tag(CameraExposureMode.automatic)
+                Text("手动").tag(CameraExposureMode.manual)
+            }
+            .pickerStyle(.segmented)
+            .tint(.yellow)
+        }
+    }
+
+    private func modePicker(
+        title: String,
+        selection: Binding<CameraWhiteBalanceMode>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.62))
+            Picker(title, selection: selection) {
+                Text("自动").tag(CameraWhiteBalanceMode.automatic)
+                Text("手动").tag(CameraWhiteBalanceMode.manual)
+            }
+            .pickerStyle(.segmented)
+            .tint(.yellow)
+        }
+    }
+
+    private func modePicker(
+        title: String,
+        selection: Binding<CameraFocusMode>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.62))
+            Picker(title, selection: selection) {
+                Text("自动").tag(CameraFocusMode.automatic)
+                Text("手动").tag(CameraFocusMode.manual)
+            }
+            .pickerStyle(.segmented)
+            .tint(.yellow)
+        }
+    }
+
+    private func ruler(
+        title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.yellow)
+                    .monospacedDigit()
+            }
+            Group {
+                if let step {
+                    Slider(value: value, in: range, step: step)
+                } else {
+                    Slider(value: value, in: range)
+                }
+            }
+            .tint(.yellow)
+            HStack(spacing: 0) {
+                ForEach(0..<11, id: \.self) { index in
+                    Rectangle()
+                        .fill(.white.opacity(index.isMultiple(of: 5) ? 0.34 : 0.16))
+                        .frame(width: 1, height: index.isMultiple(of: 5) ? 9 : 5)
+                    if index < 10 { Spacer(minLength: 0) }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .padding(15)
+        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    private func helperText(_ value: String) -> some View {
+        Text(value)
+            .font(.system(size: 12))
+            .foregroundStyle(.white.opacity(0.48))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 3)
     }
 
     private var shutterLabel: String {
