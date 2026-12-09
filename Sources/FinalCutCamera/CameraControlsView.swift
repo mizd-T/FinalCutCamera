@@ -7,6 +7,22 @@ struct CameraControlsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("录制格式") {
+                    Picker("帧率", selection: Binding(
+                        get: { camera.frameRate },
+                        set: { camera.setFrameRate($0) }
+                    )) {
+                        ForEach(camera.supportedFrameRates, id: \.self) { fps in
+                            Text("\(fps) fps").tag(fps)
+                        }
+                    }
+                    .disabled(camera.isRecording)
+
+                    Text("仅显示当前摄像头和当前视频格式实际支持的帧率。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("曝光") {
                     Picker("曝光模式", selection: Binding(
                         get: { camera.exposureMode },
