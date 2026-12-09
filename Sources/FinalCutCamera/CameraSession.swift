@@ -462,7 +462,8 @@ final class CameraSession: NSObject, ObservableObject {
                 }
 
                 self.publishDeviceSnapshot(device)
-                self.publishStatus("拍摄格式已切换为 \(format.localizedName)。")
+                let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                self.publishStatus("拍摄格式已切换为 \(dimensions.width)×\(dimensions.height)。")
             } catch {
                 self.publishStatus("切换拍摄格式失败：\(error.localizedDescription)")
             }
