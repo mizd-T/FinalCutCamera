@@ -199,6 +199,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
             self.session.commitConfiguration()
+            self.applyDefaultFrameRate(to: device)
             self.publishDeviceSnapshot(device)
             DispatchQueue.main.async {
                 self.cameraPosition = nextPosition
@@ -537,6 +538,7 @@ final class CameraSession: NSObject, ObservableObject {
             }
             self.session.addOutput(self.movieOutput)
             self.session.commitConfiguration()
+            self.applyDefaultFrameRate(to: device)
             self.isConfigured = true
             self.session.startRunning()
 
@@ -561,6 +563,26 @@ final class CameraSession: NSObject, ObservableObject {
             audioInput = input
         }
         session.commitConfiguration()
+    }
+
+    private func applyDefaultFrameRate(to device: AVCaptureDevice) {
+        let candidates = [30, 24, 25, 48, 50, 60, 120, 240]
+        let supported = candidates.filter { fps in
+            device.activeFormat.videoSupportedFrameRateRanges.contains {
+                Double(fps) >= $0.minFrameRate && Double(fps) <= $0.maxFrameRate
+            }
+        }
+        guard let preferredFPS = supported.first else { return }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            let duration = CMTime(value: 1, timescale: CMTimeScale(preferredFPS))
+            device.activeVideoMinFrameDuration = duration
+            device.activeVideoMaxFrameDuration = duration
+        } catch {
+            publishStatus("无法设置默认帧率：\(error.localizedDescription)")
+        }
     }
 
     private func publishDeviceSnapshot(_ device: AVCaptureDevice) {
