@@ -49,9 +49,7 @@ struct CameraScreen: View {
                             .padding(.bottom, 18)
                     }
 
-                    adjustmentRail
-                        .padding(.bottom, 14)
-
+                    Spacer(minLength: 8)
                     bottomBar
                         .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
                 }
@@ -100,37 +98,32 @@ struct CameraScreen: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             roundButton("square.stack.3d.up") {
                 camera.refreshRecordings()
                 activeSheet = .media
             }
             .accessibilityLabel("媒体库")
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(camera.isRecording ? Color.red : (camera.isRunning ? Color.green : Color.gray))
-                    .frame(width: 6, height: 6)
-                Text(formatSummary)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    statusIndicator(title: "曝光", value: exposureSummary, section: .exposure)
+                    statusIndicator(title: "白平衡", value: String(format: "%.0f K", camera.whiteBalanceKelvin), section: .whiteBalance)
+                    statusIndicator(title: "对焦", value: camera.focusMode == .automatic ? "自动" : "手动", section: .focus)
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(.black.opacity(0.58), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 1))
+            .frame(maxWidth: 220)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             roundButton("slider.horizontal.3") {
                 selectedControl = .exposure
                 activeSheet = .controls
             }
-            .accessibilityLabel("相机设置")
+            .accessibilityLabel("调整")
 
             roundButton("camera.rotate") {
                 camera.switchCamera()
@@ -139,6 +132,33 @@ struct CameraScreen: View {
             .opacity(camera.isRecording || !camera.isRunning ? 0.4 : 1)
             .accessibilityLabel("切换摄像头")
         }
+    }
+
+    private var exposureSummary: String {
+        let shutter = camera.shutterSeconds > 0
+            ? "1/\\(Int((1 / camera.shutterSeconds).rounded()))"
+            : "—"
+        return "ISO \\(Int(camera.iso.rounded())) · \\(shutter)"
+    }
+
+    private func statusIndicator(title: String, value: String, section: CameraControlSection) -> some View {
+        Button {
+            selectedControl = section
+            activeSheet = .controls
+        } label: {
+            VStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.58))
+                Text(value)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var formatSummary: String {
@@ -170,42 +190,6 @@ struct CameraScreen: View {
         .padding(.vertical, 5)
         .background(.black.opacity(0.58), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
-    }
-
-    private var adjustmentRail: some View {
-        HStack(spacing: 0) {
-            adjustmentItem(section: .exposure, value: "ISO \(Int(camera.iso.rounded()))")
-            adjustmentItem(section: .whiteBalance, value: String(format: "%.0f K", camera.whiteBalanceKelvin))
-            adjustmentItem(section: .focus, value: camera.focusMode == .automatic ? "自动" : "手动")
-            adjustmentItem(section: .zoom, value: String(format: "%.1f×", camera.zoomFactor))
-            adjustmentItem(section: .format, value: "\(camera.frameRate) fps")
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 8)
-        .background(.black.opacity(0.60), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 1))
-    }
-
-    private func adjustmentItem(section: CameraControlSection, value: String) -> some View {
-        Button {
-            selectedControl = section
-            activeSheet = .controls
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: section.symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .frame(height: 20)
-                Text(value)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .foregroundStyle(.white.opacity(0.94))
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(section.title)，\(value)")
     }
 
     private var bottomBar: some View {
@@ -265,7 +249,7 @@ struct CameraScreen: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 23, weight: .medium))
                         .frame(height: 28)
-                    Text("设置")
+                    Text("调整")
                         .font(.system(size: 10, weight: .medium))
                 }
                 .foregroundStyle(.white)
