@@ -27,7 +27,7 @@ struct LandscapeCameraLayout: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let railWidth = min(max(geometry.size.height * 0.19, 60), 76)
+            let railWidth = min(max(geometry.size.height * 0.23, 65), 92)
 
             HStack(spacing: 8) {
                 leftStatusRail
@@ -54,8 +54,9 @@ struct LandscapeCameraLayout: View {
         GeometryReader { geometry in
             let previewHeight = min(geometry.size.height, geometry.size.width * 9 / 16)
             let previewWidth = previewHeight * 16 / 9
-            let panelWidth = min(380, previewWidth * 0.61)
-            let panelHeight = min(306, previewHeight - 20)
+            let panelWidth = min(380, previewWidth * 0.45)
+            let monitorPanelHeight = min(396, previewHeight * 0.82)
+            let controlsPanelHeight = min(285, previewHeight * 0.59)
 
             ZStack {
                 CameraPreview(session: camera.session, onFocus: camera.focus(at:))
@@ -139,7 +140,7 @@ struct LandscapeCameraLayout: View {
                         levelEnabled: $levelEnabled,
                         onClose: { closePanel() }
                     )
-                    .frame(width: panelWidth, height: panelHeight)
+                    .frame(width: panelWidth, height: monitorPanelHeight)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                     .padding(.trailing, 13)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -152,7 +153,7 @@ struct LandscapeCameraLayout: View {
                         selectedSection: $selectedControl,
                         onClose: { closePanel() }
                     )
-                    .frame(width: panelWidth, height: panelHeight)
+                    .frame(width: panelWidth, height: controlsPanelHeight)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(.trailing, 13)
                     .padding(.bottom, 10)
@@ -317,6 +318,19 @@ struct LandscapeCameraLayout: View {
     private var monitorOverlays: some View {
         GeometryReader { geometry in
             ZStack {
+                if cropEnabled {
+                    let cropHeight = min(geometry.size.height, geometry.size.width / 2.35)
+                    let maskHeight = max(0, (geometry.size.height - cropHeight) / 2)
+                    VStack(spacing: 0) {
+                        Color.black.opacity(0.34).frame(height: maskHeight)
+                        Spacer(minLength: 0)
+                        Color.black.opacity(0.34).frame(height: maskHeight)
+                    }
+                    Rectangle()
+                        .stroke(.white.opacity(0.58), lineWidth: 1)
+                        .frame(width: geometry.size.width, height: cropHeight)
+                }
+
                 if aspectGuidesEnabled {
                     Rectangle()
                         .stroke(.white.opacity(0.42), lineWidth: 1)
