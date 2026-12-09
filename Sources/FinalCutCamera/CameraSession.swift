@@ -292,8 +292,8 @@ final class CameraSession: NSObject, ObservableObject {
             .builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera
         ]
         let devices = discovery.devices.sorted {
-            orderedTypes.firstIndex(of: $0.deviceType) ?? orderedTypes.count <
-            orderedTypes.firstIndex(of: $1.deviceType) ?? orderedTypes.count
+            (orderedTypes.firstIndex(of: $0.deviceType) ?? orderedTypes.count) <
+            (orderedTypes.firstIndex(of: $1.deviceType) ?? orderedTypes.count)
         }
         var mapped: [String: AVCaptureDevice] = [:]
         let options = devices.compactMap { device -> CameraLensOption? in
