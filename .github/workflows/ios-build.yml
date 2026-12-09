@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: finalcutcamera-ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-15
@@ -17,16 +21,7 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build for iOS
-        run: |
-          xcodebuild \
-            -project FinalCutCamera.xcodeproj \
-            -scheme FinalCutCamera \
-            -sdk iphoneos \
-            -configuration Debug \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+        run: xcodebuild -project FinalCutCamera.xcodeproj -scheme FinalCutCamera -sdk iphoneos -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned IPA
         run: |
           APP_PATH="build/DerivedData/Build/Products/Debug-iphoneos/FinalCutCamera.app"
