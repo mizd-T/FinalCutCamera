@@ -1,0 +1,423 @@
+import SwiftUI
+import UIKit
+
+private enum LandscapePanelKind {
+    case monitor
+    case controls
+}
+
+struct LandscapeCameraLayout: View {
+    @ObservedObject var camera: CameraSession
+    let onOpenMedia: () -> Void
+
+    @State private var activePanel: LandscapePanelKind?
+    @State private var selectedControl: CameraControlSection = .focus
+    @State private var monitorPage = 0
+    @State private var waveformEnabled = false
+    @State private var peakingEnabled = false
+    @State private var falseColorEnabled = false
+    @State private var zebraEnabled = false
+    @State private var cropEnabled = false
+    @State private var aspectGuidesEnabled = false
+    @State private var gridEnabled = false
+    @State private var levelEnabled = false
+    @State private var isZooming = false
+    @State private var zoomAtGestureStart = 1.0
+
+    var body: some View {
+        GeometryReader { geometry in
+            let railWidth = min(max(geometry.size.height * 0.19, 60), 76)
+
+            HStack(spacing: 8) {
+                leftStatusRail
+                    .frame(width: railWidth)
+
+                viewfinder
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                rightActionRail
+                    .frame(width: railWidth)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color.black)
+        .preferredColorScheme(.dark)
+    }
+
+    private var viewfinder: some View {
+        GeometryReader { geometry in
+            let previewHeight = min(geometry.size.height, geometry.size.width * 9 / 16)
+            let previewWidth = previewHeight * 16 / 9
+            let panelWidth = min(380, previewWidth * 0.61)
+            let panelHeight = min(306, previewHeight - 20)
+
+            ZStack {
+                CameraPreview(session: camera.session, onFocus: camera.focus(at:))
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { scale in
+                                if !isZooming {
+                                    zoomAtGestureStart = camera.zoomFactor
+                                    isZooming = true
+                                }
+                                camera.setZoomFactor(zoomAtGestureStart * scale)
+                            }
+                            .onEnded { _ in isZooming = false }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+
+                focusGuide
+                    .allowsHitTesting(false)
+
+                monitorOverlays
+                    .allowsHitTesting(false)
+
+                VStack {
+                    HStack {
+                        deviceInfoCard
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .allowsHitTesting(false)
+
+                HStack {
+                    Spacer()
+                    lensSelector
+                        .padding(.trailing, 65)
+                }
+                .frame(maxHeight: .infinity)
+                .allowsHitTesting(activePanel == nil)
+
+                VStack {
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer(minLength: 0)
+                        inPreviewToolRail
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.trailing, 9)
+
+                if activePanel == .monitor {
+                    LandscapeMonitorPanel(
+                        page: $monitorPage,
+                        waveformEnabled: $waveformEnabled,
+                        peakingEnabled: $peakingEnabled,
+                        falseColorEnabled: $falseColorEnabled,
+                        zebraEnabled: $zebraEnabled,
+                        cropEnabled: $cropEnabled,
+                        aspectGuidesEnabled: $aspectGuidesEnabled,
+                        gridEnabled: $gridEnabled,
+                        levelEnabled: $levelEnabled,
+                        onClose: { closePanel() }
+                    )
+                    .frame(width: panelWidth, height: panelHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .padding(.trailing, 13)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(3)
+                }
+
+                if activePanel == .controls {
+                    LandscapeControlsPanel(
+                        camera: camera,
+                        selectedSection: $selectedControl,
+                        onClose: { closePanel() }
+                    )
+                    .frame(width: panelWidth, height: panelHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 13)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(3)
+                }
+
+                if !camera.isRunning {
+                    Text(camera.status)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(12)
+                }
+            }
+            .frame(width: previewWidth, height: previewHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var leftStatusRail: some View {
+        VStack(spacing: 8) {
+            metricPill(label: "ISO", value: "\(Int(camera.iso.rounded()))")
+            metricPill(label: camera.focusMode == .automatic ? "AF" : "MF", value: camera.focusMode == .automatic ? "自动" : "手动")
+            metricPill(label: "WB", value: "\(Int(camera.whiteBalanceKelvin.rounded()))K")
+            metricPill(label: "ZOOM", value: String(format: "%.1f×", camera.zoomFactor))
+
+            Spacer(minLength: 0)
+
+            Circle()
+                .fill(camera.isRunning ? Color.green : Color.orange)
+                .frame(width: 7, height: 7)
+                .shadow(color: camera.isRunning ? .green.opacity(0.6) : .clear, radius: 5)
+                .padding(.bottom, 8)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private var rightActionRail: some View {
+        VStack(spacing: 12) {
+            railButton("arrow.triangle.2.circlepath") {
+                camera.switchCamera()
+            }
+            .disabled(camera.isRecording || !camera.isRunning)
+            .opacity(camera.isRecording || !camera.isRunning ? 0.4 : 1)
+
+            Spacer(minLength: 0)
+
+            railButton("waveform.path") {
+                togglePanel(.monitor)
+            }
+
+            Button {
+                if camera.isRecording {
+                    camera.stopRecording()
+                } else {
+                    Task { await camera.startRecording() }
+                }
+            } label: {
+                Circle()
+                    .stroke(.white.opacity(0.86), lineWidth: 2.5)
+                    .frame(width: 60, height: 60)
+                    .overlay {
+                        if camera.isRecording {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.red)
+                                .frame(width: 23, height: 23)
+                        } else {
+                            Circle()
+                                .fill(Color(red: 0.86, green: 0.12, blue: 0.09))
+                                .frame(width: 48, height: 48)
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .disabled(!camera.isRunning)
+            .opacity(camera.isRunning ? 1 : 0.45)
+            .accessibilityLabel(camera.isRecording ? "停止录制" : "开始录制")
+
+            Spacer(minLength: 0)
+
+            railButton("photo.on.rectangle") {
+                onOpenMedia()
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .padding(.vertical, 6)
+    }
+
+    private var inPreviewToolRail: some View {
+        VStack(spacing: 0) {
+            previewToolButton("camera.metering.center.weighted") {
+                selectedControl = .exposure
+                togglePanel(.controls)
+            }
+            previewToolDivider
+            previewToolButton("square.stack.3d.up") {
+                monitorPage = 0
+                togglePanel(.monitor)
+            }
+            previewToolDivider
+            previewToolButton("slider.horizontal.3") {
+                selectedControl = .focus
+                togglePanel(.controls)
+            }
+        }
+        .padding(.vertical, 7)
+        .background {
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().fill(.black.opacity(0.34)))
+                .overlay(Capsule().stroke(.white.opacity(0.08), lineWidth: 1))
+        }
+    }
+
+    private var previewToolDivider: some View {
+        Rectangle()
+            .fill(.white.opacity(0.1))
+            .frame(width: 24, height: 1)
+            .padding(.vertical, 3)
+    }
+
+    private var focusGuide: some View {
+        HStack(spacing: 8) {
+            Rectangle()
+                .fill(Color.yellow.opacity(0.55))
+                .frame(height: 1)
+            Circle()
+                .stroke(.white.opacity(0.55), lineWidth: 1)
+                .frame(width: 11, height: 11)
+                .background(Circle().fill(.black.opacity(0.22)))
+            Rectangle()
+                .fill(Color.yellow.opacity(0.55))
+                .frame(height: 1)
+        }
+        .padding(.horizontal, 38)
+    }
+
+    @ViewBuilder
+    private var monitorOverlays: some View {
+        GeometryReader { geometry in
+            ZStack {
+                if aspectGuidesEnabled {
+                    Rectangle()
+                        .stroke(.white.opacity(0.42), lineWidth: 1)
+                        .aspectRatio(2.35, contentMode: .fit)
+                        .frame(maxWidth: geometry.size.width - 42)
+                }
+
+                if gridEnabled {
+                    Path { path in
+                        let w = geometry.size.width
+                        let h = geometry.size.height
+                        for fraction in [1.0 / 3.0, 2.0 / 3.0] {
+                            path.move(to: CGPoint(x: w * fraction, y: 0))
+                            path.addLine(to: CGPoint(x: w * fraction, y: h))
+                            path.move(to: CGPoint(x: 0, y: h * fraction))
+                            path.addLine(to: CGPoint(x: w, y: h * fraction))
+                        }
+                    }
+                    .stroke(.white.opacity(0.28), lineWidth: 0.7)
+                }
+
+                if levelEnabled {
+                    HStack(spacing: 5) {
+                        Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
+                        Circle().stroke(.yellow.opacity(0.8), lineWidth: 1).frame(width: 7, height: 7)
+                        Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
+                    }
+                    .frame(maxHeight: .infinity, alignment: .center)
+                }
+            }
+        }
+    }
+
+    private var deviceInfoCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 10, weight: .medium))
+                Text("iPhone")
+                    .font(.system(size: 11, weight: .medium))
+                Spacer(minLength: 4)
+                Circle()
+                    .fill(camera.isRunning ? Color.green : Color.orange)
+                    .frame(width: 5, height: 5)
+            }
+            Text(camera.isRunning ? "相机已就绪" : "正在启动相机")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.94))
+            Text(formatSummary)
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.54))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(width: 158, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(.black.opacity(0.47))
+                }
+        }
+    }
+
+    private var formatSummary: String {
+        let resolution: String
+        if let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) {
+            resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
+        } else {
+            resolution = "视频"
+        }
+        return "\(resolution) · \(camera.frameRate) fps"
+    }
+
+    private var lensSelector: some View {
+        VStack(spacing: 5) {
+            ForEach(camera.lensOptions) { lens in
+                Button {
+                    camera.switchRearLens(lens.id)
+                } label: {
+                    Text(lens.title.replacingOccurrences(of: " ", with: "\n"))
+                        .font(.system(size: camera.selectedLensID == lens.id ? 11 : 10, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
+                        .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.76))
+                        .frame(width: 40, height: 38)
+                        .background(camera.selectedLensID == lens.id ? .black.opacity(0.7) : .black.opacity(0.28), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(camera.isRecording)
+            }
+        }
+    }
+
+    private func metricPill(label: String, value: String) -> some View {
+        VStack(spacing: 1) {
+            Text(label)
+                .font(.system(size: 8, weight: .medium))
+                .foregroundStyle(.white.opacity(0.54))
+            Text(value)
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(.yellow.opacity(0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
+        .frame(width: 60, height: 30)
+        .background(.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
+    }
+
+    private func railButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.11), in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.08), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func previewToolButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 43, height: 43)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func togglePanel(_ panel: LandscapePanelKind) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            activePanel = activePanel == panel ? nil : panel
+        }
+    }
+
+    private func closePanel() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            activePanel = nil
+        }
+    }
+}
