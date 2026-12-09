@@ -39,3 +39,7 @@ The project is generated with XcodeGen. Open the generated `FinalCutCamera.xcode
 ## Device compatibility
 
 Available camera controls and recording formats depend on the iPhone model, active camera, storage, and iOS version. The app must report unsupported modes honestly rather than presenting simulated controls as working features.
+
+### Display compatibility
+
+The app uses a generated iOS launch screen and an edge-to-edge camera preview. The interface relies on the active device's available screen bounds and safe-area insets rather than a fixed 3:4 layout.
