@@ -62,12 +62,24 @@ struct LandscapeMonitorPanel: View {
             }
 
             HStack(spacing: 7) {
-                Circle()
-                    .fill(page == 0 ? .white.opacity(0.85) : .white.opacity(0.28))
-                    .frame(width: 7, height: 7)
-                Circle()
-                    .fill(page == 1 ? .white.opacity(0.85) : .white.opacity(0.28))
-                    .frame(width: 7, height: 7)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { page = 0 }
+                } label: {
+                    Circle()
+                        .fill(page == 0 ? .white.opacity(0.85) : .white.opacity(0.28))
+                        .frame(width: 7, height: 7)
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { page = 1 }
+                } label: {
+                    Circle()
+                        .fill(page == 1 ? .white.opacity(0.85) : .white.opacity(0.28))
+                        .frame(width: 7, height: 7)
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.top, 1)
         }
@@ -84,6 +96,16 @@ struct LandscapeMonitorPanel: View {
                         .stroke(.white.opacity(0.08), lineWidth: 1)
                 }
         }
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { gesture in
+                    if gesture.translation.width < -28 {
+                        withAnimation(.easeOut(duration: 0.18)) { page = 1 }
+                    } else if gesture.translation.width > 28 {
+                        withAnimation(.easeOut(duration: 0.18)) { page = 0 }
+                    }
+                }
+        )
         .preferredColorScheme(.dark)
     }
 
