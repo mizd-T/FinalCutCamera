@@ -65,6 +65,9 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var iso: Double = 100
     @Published private(set) var minimumISO: Double = 25
     @Published private(set) var maximumISO: Double = 800
+    @Published private(set) var exposureTargetBias: Double = 0
+    @Published private(set) var minimumExposureTargetBias: Double = -2
+    @Published private(set) var maximumExposureTargetBias: Double = 2
     @Published private(set) var shutterSeconds: Double = 1.0 / 60.0
     @Published private(set) var minimumShutterSeconds: Double = 1.0 / 8000.0
     @Published private(set) var maximumShutterSeconds: Double = 1.0 / 4.0
@@ -393,6 +396,22 @@ final class CameraSession: NSObject, ObservableObject {
                 self.publishDeviceSnapshot(device)
             } catch {
                 self.publishStatus("曝光设置失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func setExposureTargetBias(_ value: Double) {
+        sessionQueue.async { [weak self] in
+            guard let self,
+                  let device = self.activeDevice,
+                  device.isExposureModeSupported(.continuousAutoExposure) else { return }
+
+            let lower = Double(device.minExposureTargetBias)
+            let upper = Double(device.maxExposureTargetBias)
+            let target = Float(min(max(value, lower), upper))
+            device.setExposureTargetBias(target, completionHandler: nil)
+            DispatchQueue.main.async {
+                self.exposureTargetBias = Double(target)
             }
         }
     }
@@ -751,6 +770,9 @@ final class CameraSession: NSObject, ObservableObject {
         let maxShutter = max(minShutter, device.activeFormat.maxExposureDuration.seconds)
         let temperature = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
         let maxZoom = min(Double(device.activeFormat.videoMaxZoomFactor), 10)
+        let minExposureBias = Double(device.minExposureTargetBias)
+        let maxExposureBias = Double(device.maxExposureTargetBias)
+        let currentExposureBias = Double(device.exposureTargetBias)
         let newISO = Double(device.iso)
         let newShutter = max(minShutter, device.exposureDuration.seconds)
         let newFocus = Double(device.lensPosition)
@@ -775,6 +797,9 @@ final class CameraSession: NSObject, ObservableObject {
         DispatchQueue.main.async {
             self.minimumISO = minISO
             self.maximumISO = max(minISO, maxISO)
+            self.minimumExposureTargetBias = minExposureBias
+            self.maximumExposureTargetBias = max(minExposureBias, maxExposureBias)
+            self.exposureTargetBias = min(max(currentExposureBias, minExposureBias), maxExposureBias)
             self.iso = min(max(newISO, minISO), maxISO)
             self.minimumShutterSeconds = minShutter
             self.maximumShutterSeconds = maxShutter
