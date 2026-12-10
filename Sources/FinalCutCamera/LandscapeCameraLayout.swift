@@ -220,7 +220,6 @@ struct LandscapeCameraLayout: View {
                 .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
                 .disabled(camera.exposureMode != .automatic)
         }
-        .frame(maxHeight: .infinity)
     }
 
     private var rightActionRail: some View {
