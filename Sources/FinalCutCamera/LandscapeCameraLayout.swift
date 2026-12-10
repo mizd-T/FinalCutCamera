@@ -22,9 +22,6 @@ struct LandscapeCameraLayout: View {
     @State private var gridEnabled = false
     @State private var levelEnabled = false
     @State private var selectedAspectRatio = "关闭"
-    @State private var isZooming = false
-    @State private var zoomAtGestureStart = 1.0
-    @State private var zoomDragValue: Double?
     @State private var exposureBiasDragValue: Double?
     @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
@@ -48,7 +45,7 @@ struct LandscapeCameraLayout: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color.black)
+        .background(Color.clear)
         .preferredColorScheme(.dark)
         .onChange(of: camera.isRecording) { _, isRecording in
             recordingStartedAt = isRecording ? Date() : nil
@@ -71,27 +68,6 @@ struct LandscapeCameraLayout: View {
             let controlsPanelHeight = min(285, previewHeight * 0.59)
 
             ZStack {
-                CameraPreview(session: camera.session, onFocus: camera.focus(at:))
-                    .contentShape(Rectangle())
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { scale in
-                                if !isZooming {
-                                    zoomAtGestureStart = camera.zoomFactor
-                                    isZooming = true
-                                }
-                                zoomDragValue = zoomAtGestureStart * scale
-                            }
-                            .onEnded { _ in
-                                if let finalZoom = zoomDragValue {
-                                    camera.setZoomFactor(finalZoom)
-                                }
-                                zoomDragValue = nil
-                                isZooming = false
-                            }
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-
                 focusGuide
                     .allowsHitTesting(false)
 
