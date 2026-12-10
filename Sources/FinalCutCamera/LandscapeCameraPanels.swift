@@ -150,6 +150,7 @@ struct LandscapeControlsPanel: View {
     let onClose: () -> Void
 
     @State private var showModeMenu = false
+    @State private var showLensMenu = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -223,22 +224,73 @@ struct LandscapeControlsPanel: View {
             .padding(.bottom, 9)
 
             if showModeMenu && hasAutomaticMode {
-                VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     modeChoice(isAuto: true)
                     modeChoice(isAuto: false)
+                    if selectedSection == .whiteBalance {
+                        Divider().overlay(.white.opacity(0.12)).padding(.vertical, 7)
+                        Text("预置")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 3)
+                        whiteBalancePreset("日光", kelvin: 5600, symbol: "sun.max")
+                        whiteBalancePreset("阴影", kelvin: 7000, symbol: "sun.haze")
+                        whiteBalancePreset("多云", kelvin: 6000, symbol: "cloud.sun")
+                        whiteBalancePreset("钨丝灯", kelvin: 3200, symbol: "lightbulb")
+                        whiteBalancePreset("荧光灯", kelvin: 4000, symbol: "light.beacon.max")
+                    }
                 }
-                .padding(6)
-                .frame(width: 150)
+                .padding(7)
+                .frame(width: selectedSection == .whiteBalance ? 230 : 150)
                 .background {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .fill(.ultraThinMaterial)
                         .overlay {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(Color(red: 0.16, green: 0.14, blue: 0.14).opacity(0.86))
+                                .fill(Color(red: 0.16, green: 0.14, blue: 0.14).opacity(0.88))
                         }
                 }
-                .offset(x: 8, y: 45)
-                .zIndex(2)
+                .offset(x: selectedSection == .whiteBalance ? -220 : 8, y: 45)
+                .zIndex(3)
+            }
+
+            if showLensMenu && selectedSection == .zoom {
+                VStack(spacing: 0) {
+                    ForEach(camera.lensOptions) { lens in
+                        Button {
+                            camera.switchRearLens(lens.id)
+                            withAnimation(.easeOut(duration: 0.16)) { showLensMenu = false }
+                        } label: {
+                            HStack {
+                                Text(lensDisplayTitle(lens))
+                                    .font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                if camera.selectedLensID == lens.id {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 12, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.horizontal, 12)
+                            .frame(height: 42)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(6)
+                .frame(width: 170)
+                .background {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color(red: 0.16, green: 0.14, blue: 0.14).opacity(0.90))
+                        }
+                }
+                .offset(x: -170, y: 82)
+                .zIndex(4)
             }
         }
         .background {
@@ -277,21 +329,39 @@ struct LandscapeControlsPanel: View {
                     )
                 }
             } else {
-                autoSummary(
-                    title: "自动曝光",
-                    value: "ISO \(Int(camera.iso.rounded())) · \(shutterLabel)"
+                LandscapeValueDial(
+                    title: "EV 补偿",
+                    valueText: String(format: "%+.1f", camera.exposureTargetBias),
+                    value: Binding(get: { camera.exposureTargetBias }, set: { camera.setExposureTargetBias($0) }),
+                    range: camera.minimumExposureTargetBias...max(camera.minimumExposureTargetBias + 0.1, camera.maximumExposureTargetBias),
+                    step: 0.1
                 )
             }
 
         case .whiteBalance:
             if camera.whiteBalanceMode == .manual {
-                LandscapeValueDial(
-                    title: "色温",
-                    valueText: String(format: "%.0f K", camera.whiteBalanceKelvin),
-                    value: Binding(get: { camera.whiteBalanceKelvin }, set: { camera.setWhiteBalanceKelvin($0) }),
-                    range: 2000...10000,
-                    step: 50
-                )
+                HStack(spacing: 8) {
+                    LandscapeValueDial(
+                        title: "色温",
+                        valueText: String(format: "%.0f K", camera.whiteBalanceKelvin),
+                        value: Binding(
+                            get: { camera.whiteBalanceKelvin },
+                            set: { camera.setWhiteBalance(temperature: $0, tint: camera.whiteBalanceTint) }
+                        ),
+                        range: 2000...10000,
+                        step: 50
+                    )
+                    LandscapeValueDial(
+                        title: "色调",
+                        valueText: String(format: "%+.0f", camera.whiteBalanceTint),
+                        value: Binding(
+                            get: { camera.whiteBalanceTint },
+                            set: { camera.setWhiteBalance(temperature: camera.whiteBalanceKelvin, tint: $0) }
+                        ),
+                        range: -150...150,
+                        step: 1
+                    )
+                }
             } else {
                 autoSummary(title: "自动白平衡", value: String(format: "%.0f K", camera.whiteBalanceKelvin))
             }
@@ -312,9 +382,18 @@ struct LandscapeControlsPanel: View {
         case .zoom:
             VStack(spacing: 6) {
                 HStack {
-                    Text("镜头：\(selectedLensTitle)")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.58))
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { showLensMenu.toggle() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("镜头 · \(selectedLensTitle)")
+                                .font(.system(size: 11, weight: .medium))
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(.white.opacity(0.68))
+                    }
+                    .buttonStyle(.plain)
                     Spacer()
                     Text(String(format: "%.1f×", camera.zoomFactor))
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -418,6 +497,43 @@ struct LandscapeControlsPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func whiteBalancePreset(_ title: String, kelvin: Double, symbol: String) -> some View {
+        Button {
+            camera.setWhiteBalanceMode(.manual)
+            camera.setWhiteBalance(temperature: kelvin, tint: 0)
+            withAnimation(.easeOut(duration: 0.16)) {
+                showModeMenu = false
+            }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 18)
+                Text("\(title)（\(Int(kelvin))K）")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                if camera.whiteBalanceMode == .manual && abs(camera.whiteBalanceKelvin - kelvin) < 60 {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                }
+            }
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 10)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func lensDisplayTitle(_ lens: CameraLensOption) -> String {
+        switch lens.id {
+        case "ultraWide": return "13 毫米"
+        case "wide": return "26 毫米"
+        case "telephoto": return "52 毫米"
+        default: return lens.title
+        }
     }
 
     private func autoSummary(title: String, value: String) -> some View {
