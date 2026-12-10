@@ -25,6 +25,7 @@ struct LandscapeCameraLayout: View {
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
     @State private var recordingStartedAt: Date?
+    @State private var batteryPercent: Int?
 
     var body: some View {
         GeometryReader { geometry in
@@ -49,6 +50,13 @@ struct LandscapeCameraLayout: View {
         .preferredColorScheme(.dark)
         .onChange(of: camera.isRecording) { _, isRecording in
             recordingStartedAt = isRecording ? Date() : nil
+        }
+        .onAppear {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            refreshBatteryLevel()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+            refreshBatteryLevel()
         }
     }
 
@@ -216,16 +224,18 @@ struct LandscapeCameraLayout: View {
             metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
             metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
 
-            exposureBiasSlider
-                .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
-                .disabled(camera.exposureMode != .automatic)
-
             Spacer(minLength: 0)
 
             Circle()
                 .fill(camera.isRunning ? Color.green : Color.orange)
                 .frame(width: 7, height: 7)
                 .shadow(color: camera.isRunning ? .green.opacity(0.6) : .clear, radius: 5)
+
+            Spacer(minLength: 0)
+
+            exposureBiasSlider
+                .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
+                .disabled(camera.exposureMode != .automatic)
                 .padding(.bottom, 8)
         }
         .frame(maxHeight: .infinity)
@@ -391,11 +401,12 @@ struct LandscapeCameraLayout: View {
                 Text("iPhone")
                     .font(.system(size: 11, weight: .medium))
                 Spacer(minLength: 4)
-                Circle()
-                    .fill(camera.isRunning ? Color.green : Color.orange)
-                    .frame(width: 5, height: 5)
+                Image(systemName: "battery.50percent")
+                    .font(.system(size: 13, weight: .medium))
+                Text(batteryPercent.map { "\($0)%" } ?? "—")
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
             }
-            Text(camera.isRunning ? "相机已就绪" : "正在启动相机")
+            Text(camera.isRecording ? "正在录制" : (camera.isRunning ? "准备拍摄" : "正在启动相机"))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.94))
             Text(formatSummary)
@@ -418,12 +429,15 @@ struct LandscapeCameraLayout: View {
 
     private var formatSummary: String {
         let resolution: String
+        let hdr: Bool
         if let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) {
             resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
+            hdr = option.supportsHDR
         } else {
             resolution = "视频"
+            hdr = false
         }
-        return "\(resolution) · \(camera.frameRate) fps"
+        return "\(resolution) · \(camera.frameRate) fps" + (hdr ? " · HDR" : "")
     }
 
     private var lensSelector: some View {
@@ -478,6 +492,11 @@ struct LandscapeCameraLayout: View {
         }
         .frame(width: 18, height: 84)
         .accessibilityLabel("曝光补偿")
+    }
+
+    private func refreshBatteryLevel() {
+        let level = UIDevice.current.batteryLevel
+        batteryPercent = level >= 0 ? Int((level * 100).rounded()) : nil
     }
 
     private var shutterAngleLabel: String {
