@@ -52,8 +52,8 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
     @Published private(set) var authorizationGranted = false
     @Published private(set) var isRunning = false
     @Published private(set) var isRecording = false
-    @Published private(set) var audioLevel: Double = 0
-    @Published private(set) var audioPeak: Double = 0
+    @Published private(set) var audioLevels: [Double] = [0, 0]
+    @Published private(set) var audioPeaks: [Double] = [0, 0]
     @Published private(set) var status = "正在准备相机…"
     @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
     @Published private(set) var deviceName = "后置摄像头"
@@ -692,8 +692,8 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
                 self.startAudioMeterPolling()
             } else {
                 DispatchQueue.main.async {
-                    self.audioLevel = 0
-                    self.audioPeak = 0
+                    self.audioLevels = [0, 0]
+                    self.audioPeaks = [0, 0]
                 }
             }
             DispatchQueue.main.async {
@@ -773,6 +773,15 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
         session.commitConfiguration()
     }
 
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        // AVCaptureAudioChannel exposes the metering values polled by the UI.
+        // Consuming the sample-buffer callback keeps the audio data output active.
+    }
+
     private func startAudioMeterPolling() {
         stopAudioMeterPolling()
         let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
@@ -781,21 +790,21 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
             guard let self, self.movieOutput.isRecording,
                   let connection = self.audioDataOutput.connections.first else {
                 DispatchQueue.main.async {
-                    self?.audioLevel = 0
-                    self?.audioPeak = 0
+                    self?.audioLevels = [0, 0]
+                    self?.audioPeaks = [0, 0]
                 }
                 return
             }
 
-            let channels = connection.audioChannels
-            let averageDB = channels.map { Double($0.averagePowerLevel) }.max() ?? -60
-            let peakDB = channels.map { Double($0.peakHoldLevel) }.max() ?? -60
-            let average = min(max((averageDB + 60) / 60, 0), 1)
-            let peak = min(max((peakDB + 60) / 60, 0), 1)
+            let channels = Array(connection.audioChannels.prefix(2))
+            let levels = channels.map { min(max((Double($0.averagePowerLevel) + 60) / 60, 0), 1) }
+            let peaks = channels.map { min(max((Double($0.peakHoldLevel) + 60) / 60, 0), 1) }
+            let resolvedLevels = levels.isEmpty ? [0, 0] : (levels.count == 1 ? [levels[0], levels[0]] : levels)
+            let resolvedPeaks = peaks.isEmpty ? [0, 0] : (peaks.count == 1 ? [peaks[0], peaks[0]] : peaks)
 
             DispatchQueue.main.async {
-                self.audioLevel = average
-                self.audioPeak = peak
+                self.audioLevels = resolvedLevels
+                self.audioPeaks = resolvedPeaks
             }
         }
         audioMeterTimer = timer
@@ -806,8 +815,8 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
         audioMeterTimer?.cancel()
         audioMeterTimer = nil
         DispatchQueue.main.async {
-            self.audioLevel = 0
-            self.audioPeak = 0
+            self.audioLevels = [0, 0]
+            self.audioPeaks = [0, 0]
         }
     }
 
