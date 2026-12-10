@@ -707,7 +707,10 @@ private struct LandscapeValueDial: View {
                             // flooding AVCaptureDevice with one configuration per touch event.
                             dragValue = next
                             let now = ProcessInfo.processInfo.systemUptime
-                            if lastHardwareUpdate == 0 || now - lastHardwareUpdate >= 0.12 {
+                            if lastHardwareUpdate == 0 {
+                                // Do not touch camera hardware on the first gesture event.
+                                lastHardwareUpdate = now
+                            } else if now - lastHardwareUpdate >= 0.12 {
                                 lastHardwareUpdate = now
                                 value = next
                             }
