@@ -22,7 +22,6 @@ struct LandscapeCameraLayout: View {
     @State private var gridEnabled = false
     @State private var levelEnabled = false
     @State private var selectedAspectRatio = "关闭"
-    @State private var exposureBiasDragValue: Double?
     @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
 
@@ -205,9 +204,16 @@ struct LandscapeCameraLayout: View {
     private var leftStatusRail: some View {
         VStack(spacing: 0) {
             VStack(spacing: 7) {
-                metricPill(camera.exposureMode == .automatic
-                    ? String(format: "%+.1f EV", camera.exposureTargetBias)
-                    : shutterAngleLabel, symbol: "timer")
+                Button {
+                    selectedControl = .exposure
+                    togglePanel(.controls)
+                } label: {
+                    metricPill(camera.exposureMode == .automatic
+                        ? String(format: "%+.1f EV", camera.exposureTargetBias)
+                        : shutterAngleLabel, symbol: "timer")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("曝光设置")
                 metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
                 metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
                 metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
@@ -226,9 +232,7 @@ struct LandscapeCameraLayout: View {
 
             Spacer(minLength: 8)
 
-            exposureBiasSlider
-                .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
-                .disabled(camera.exposureMode != .automatic)
+            audioLevelMeter
                 .offset(x: 24)
         }
         .frame(maxHeight: .infinity)
@@ -449,48 +453,40 @@ struct LandscapeCameraLayout: View {
     }
 
 
-    private var exposureBiasSlider: some View {
+    private var audioLevelMeter: some View {
         GeometryReader { geometry in
-            let lower = camera.minimumExposureTargetBias
-            let upper = max(lower + 0.01, camera.maximumExposureTargetBias)
-            let displayedBias = exposureBiasDragValue ?? camera.exposureTargetBias
-            let fraction = min(max((displayedBias - lower) / (upper - lower), 0), 1)
-
-            HStack(spacing: 4) {
+            HStack(alignment: .bottom, spacing: 4) {
                 ForEach(0..<2, id: \.self) { index in
-                    let level = index == 0 ? fraction : max(0.04, fraction * 0.92)
-                    ZStack {
+                    let level = camera.audioLevels.indices.contains(index) ? camera.audioLevels[index] : 0
+                    let peak = camera.audioPeaks.indices.contains(index) ? camera.audioPeaks[index] : 0
+                    let barColor: Color = level > 0.88 ? .red : (level > 0.68 ? .yellow : .green)
+
+                    ZStack(alignment: .bottom) {
                         Capsule()
-                            .fill(.white.opacity(0.16))
-                            .frame(width: 3)
+                            .fill(.white.opacity(0.14))
+                            .frame(width: 5, height: geometry.size.height)
 
                         Capsule()
-                            .fill(Color.green.opacity(0.88))
-                            .frame(width: 3, height: max(4, geometry.size.height * level))
-                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .fill(barColor)
+                            .frame(width: 5, height: max(2, geometry.size.height * level))
+
+                        Capsule()
+                            .fill(.white.opacity(0.9))
+                            .frame(width: 9, height: 2)
+                            .offset(y: -min(max(peak, 0), 1) * geometry.size.height)
                     }
-                    .frame(maxHeight: .infinity)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        let normalized = min(max(1 - gesture.location.y / max(geometry.size.height, 1), 0), 1)
-                        let nextBias = min(max(lower + normalized * (upper - lower), lower), upper)
-                        exposureBiasDragValue = nextBias
-                    }
-                    .onEnded { _ in
-                        if let finalBias = exposureBiasDragValue {
-                            camera.setExposureTargetBias(finalBias)
-                        }
-                        exposureBiasDragValue = nil
-                    }
-            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("录音音量电平")
+            .accessibilityValue(camera.isRecording ? "正在监测麦克风输入" : "开始录制后显示音量")
         }
-        .frame(width: 20, height: 78)
-        .accessibilityLabel("曝光补偿")
+        .frame(width: 34, height: 86)
     }
 
     private func refreshBatteryLevel() {
