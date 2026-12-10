@@ -33,6 +33,7 @@ struct LandscapeCameraLayout: View {
             HStack(spacing: 8) {
                 viewfinder
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(x: 30)
 
                 rightActionRail
                     .frame(width: rightRailWidth)
