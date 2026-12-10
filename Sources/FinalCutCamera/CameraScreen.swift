@@ -29,8 +29,12 @@ struct CameraScreen: View {
                 landscapeViewfinderWidth * 9 / 16
             )
             let landscapePreviewWidth = landscapePreviewHeight * 16 / 9
+            // Shift the landscape preview away from the left-side notch
+            // and toward the shutter/action rail.
+            let landscapePreviewHorizontalOffset: CGFloat = 30
             let landscapePreviewCenterX = geometry.size.width / 2
                 - (8 + rightRailWidth) / 2
+                + landscapePreviewHorizontalOffset
 
             ZStack {
                 Color.black.ignoresSafeArea()
