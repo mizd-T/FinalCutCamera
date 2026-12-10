@@ -28,8 +28,8 @@ struct LandscapeCameraLayout: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let leftRailWidth = min(max(geometry.size.height * 0.25, 88), 104)
-            let rightRailWidth = min(max(geometry.size.height * 0.25, 88), 104)
+            let leftRailWidth = min(max(geometry.size.height * 0.21, 72), 90)
+            let rightRailWidth = min(max(geometry.size.height * 0.21, 72), 90)
 
             HStack(spacing: 8) {
                 leftStatusRail
@@ -40,6 +40,7 @@ struct LandscapeCameraLayout: View {
 
                 rightActionRail
                     .frame(width: rightRailWidth)
+                    .offset(x: -7.5)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 12)
@@ -104,7 +105,7 @@ struct LandscapeCameraLayout: View {
                             Image(systemName: "sun.max")
                                 .font(.system(size: 24, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.92))
-                                .frame(width: 44, height: 44)
+                                .frame(width: 46, height: 46)
                                 .background(.black.opacity(0.42), in: Circle())
                                 .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
                         }
@@ -113,12 +114,15 @@ struct LandscapeCameraLayout: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(10)
+                .padding(.leading, 10)
+                .padding(.trailing, 16)
+                .padding(.top, 7)
+                .padding(.bottom, 10)
 
                 HStack {
                     Spacer()
                     lensSelector
-                        .padding(.trailing, 64)
+                        .padding(.trailing, 80)
                 }
                 .frame(maxHeight: .infinity)
                 .allowsHitTesting(activePanel == nil)
@@ -131,7 +135,7 @@ struct LandscapeCameraLayout: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.trailing, 9)
+                .padding(.trailing, 14)
 
                 if activePanel == .monitor {
                     LandscapeMonitorPanel(
@@ -208,6 +212,8 @@ struct LandscapeCameraLayout: View {
                 metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
                 metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 32)
 
             Spacer(minLength: 8)
 
@@ -215,15 +221,17 @@ struct LandscapeCameraLayout: View {
                 .fill(camera.isRunning ? Color.green : Color.orange)
                 .frame(width: 8, height: 8)
                 .shadow(color: camera.isRunning ? .green.opacity(0.6) : .clear, radius: 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 22)
 
             Spacer(minLength: 8)
 
             exposureBiasSlider
                 .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
                 .disabled(camera.exposureMode != .automatic)
+                .offset(x: 24)
         }
         .frame(maxHeight: .infinity)
-        .padding(.vertical, 8)
     }
 
     private var rightActionRail: some View {
@@ -245,7 +253,7 @@ struct LandscapeCameraLayout: View {
             } label: {
                 Circle()
                     .stroke(.white.opacity(0.92), lineWidth: 4)
-                    .frame(width: 60, height: 60)
+                    .frame(width: 56, height: 56)
                     .overlay {
                         if camera.isRecording {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -254,7 +262,7 @@ struct LandscapeCameraLayout: View {
                         } else {
                             Circle()
                                 .fill(Color(red: 0.88, green: 0.10, blue: 0.08))
-                                .frame(width: 50, height: 50)
+                                .frame(width: 48, height: 48)
                         }
                     }
                     .shadow(color: .black.opacity(0.38), radius: 9, y: 3)
@@ -291,8 +299,8 @@ struct LandscapeCameraLayout: View {
                 togglePanel(.controls)
             }
         }
-        .padding(.vertical, 12)
-        .frame(width: 52)
+        .padding(.vertical, 9)
+        .frame(width: 48)
         .background {
             Capsule()
                 .fill(.ultraThinMaterial)
@@ -397,7 +405,7 @@ struct LandscapeCameraLayout: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .frame(width: 184, alignment: .leading)
+        .frame(width: 170, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -422,7 +430,7 @@ struct LandscapeCameraLayout: View {
     }
 
     private var lensSelector: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 3) {
             ForEach(camera.lensOptions) { lens in
                 Button {
                     camera.switchRearLens(lens.id)
@@ -430,7 +438,7 @@ struct LandscapeCameraLayout: View {
                     Text(lens.title.replacingOccurrences(of: " ", with: "\n"))
                         .font(.system(size: camera.selectedLensID == lens.id ? 11 : 10, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
                         .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.76))
-                        .frame(width: 42, height: 42)
+                        .frame(width: 44, height: 44)
                         .background(camera.selectedLensID == lens.id ? .black.opacity(0.76) : .black.opacity(0.38), in: Circle())
                         .overlay(Circle().stroke(.white.opacity(camera.selectedLensID == lens.id ? 0.20 : 0.10), lineWidth: 1))
                 }
@@ -448,20 +456,21 @@ struct LandscapeCameraLayout: View {
             let displayedBias = exposureBiasDragValue ?? camera.exposureTargetBias
             let fraction = min(max((displayedBias - lower) / (upper - lower), 0), 1)
 
-            ZStack {
-                Capsule()
-                    .fill(.white.opacity(0.18))
-                    .frame(width: 3)
+            HStack(spacing: 4) {
+                ForEach(0..<2, id: \.self) { index in
+                    let level = index == 0 ? fraction : max(0.04, fraction * 0.92)
+                    ZStack {
+                        Capsule()
+                            .fill(.white.opacity(0.16))
+                            .frame(width: 3)
 
-                Capsule()
-                    .fill(Color.green.opacity(0.86))
-                    .frame(width: 3, height: max(4, geometry.size.height * fraction))
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 7, height: 7)
-                    .offset(y: (0.5 - fraction) * max(0, geometry.size.height - 8))
+                        Capsule()
+                            .fill(Color.green.opacity(0.88))
+                            .frame(width: 3, height: max(4, geometry.size.height * level))
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -480,7 +489,7 @@ struct LandscapeCameraLayout: View {
                     }
             )
         }
-        .frame(width: 18, height: 84)
+        .frame(width: 20, height: 78)
         .accessibilityLabel("曝光补偿")
     }
 
@@ -515,8 +524,8 @@ struct LandscapeCameraLayout: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
         }
-        .padding(.horizontal, 7)
-        .frame(width: 58, height: 20, alignment: .leading)
+        .padding(.horizontal, 6)
+        .frame(width: 50, height: 16, alignment: .leading)
         .background(.white.opacity(0.09), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
     }
@@ -526,7 +535,7 @@ struct LandscapeCameraLayout: View {
             Image(systemName: symbol)
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 52, height: 52)
+                .frame(width: 50, height: 50)
                 .background(.white.opacity(0.11), in: Circle())
                 .overlay(Circle().stroke(.white.opacity(0.08), lineWidth: 1))
         }
@@ -538,7 +547,7 @@ struct LandscapeCameraLayout: View {
             Image(systemName: symbol)
                 .font(.system(size: 23, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 50, height: 50)
+                .frame(width: 48, height: 48)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
