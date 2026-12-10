@@ -102,9 +102,9 @@ struct LandscapeCameraLayout: View {
                             togglePanel(.controls)
                         } label: {
                             Image(systemName: "sun.max")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .frame(width: 43, height: 43)
+                                .font(.system(size: 24, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(width: 72, height: 72)
                                 .background(.black.opacity(0.42), in: Circle())
                                 .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
                         }
@@ -204,7 +204,6 @@ struct LandscapeCameraLayout: View {
                 metricPill(camera.exposureMode == .automatic
                     ? String(format: "%+.1f EV", camera.exposureTargetBias)
                     : shutterAngleLabel, symbol: "timer")
-                metricPill("ISO \(Int(camera.iso.rounded()))", symbol: "camera.aperture")
                 metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
                 metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
                 metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
