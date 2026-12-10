@@ -85,7 +85,9 @@ struct LandscapeCameraLayout: View {
                                 let requestedZoom = zoomAtGestureStart * scale
                                 zoomDragValue = requestedZoom
                                 let now = ProcessInfo.processInfo.systemUptime
-                                if lastZoomHardwareUpdate == 0 || now - lastZoomHardwareUpdate >= 0.12 {
+                                if lastZoomHardwareUpdate == 0 {
+                                    lastZoomHardwareUpdate = now
+                                } else if now - lastZoomHardwareUpdate >= 0.12 {
                                     lastZoomHardwareUpdate = now
                                     camera.setZoomFactor(requestedZoom)
                                 }
@@ -507,7 +509,9 @@ struct LandscapeCameraLayout: View {
                         let nextBias = min(max(lower + normalized * (upper - lower), lower), upper)
                         exposureBiasDragValue = nextBias
                         let now = ProcessInfo.processInfo.systemUptime
-                        if lastExposureBiasHardwareUpdate == 0 || now - lastExposureBiasHardwareUpdate >= 0.12 {
+                        if lastExposureBiasHardwareUpdate == 0 {
+                            lastExposureBiasHardwareUpdate = now
+                        } else if now - lastExposureBiasHardwareUpdate >= 0.12 {
                             lastExposureBiasHardwareUpdate = now
                             camera.setExposureTargetBias(nextBias)
                         }
