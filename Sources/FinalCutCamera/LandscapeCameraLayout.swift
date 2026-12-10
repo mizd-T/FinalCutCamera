@@ -28,18 +28,21 @@ struct LandscapeCameraLayout: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let rightRailWidth = min(max(geometry.size.height * 0.23, 68), 92)
+            let leftRailWidth = min(max(geometry.size.height * 0.20, 120), 148)
+            let rightRailWidth = min(max(geometry.size.height * 0.20, 120), 148)
 
             HStack(spacing: 8) {
+                leftStatusRail
+                    .frame(width: leftRailWidth)
+
                 viewfinder
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(x: 30)
 
                 rightActionRail
                     .frame(width: rightRailWidth)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.vertical, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.clear)
@@ -65,13 +68,6 @@ struct LandscapeCameraLayout: View {
             let controlsPanelHeight = min(285, previewHeight * 0.59)
 
             ZStack {
-                leftStatusRail
-                    .frame(width: 62)
-                    .padding(.leading, 10)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .zIndex(2)
-
                 focusGuide
                     .allowsHitTesting(false)
 
@@ -122,7 +118,7 @@ struct LandscapeCameraLayout: View {
                 HStack {
                     Spacer()
                     lensSelector
-                        .padding(.trailing, 65)
+                        .padding(.trailing, 112)
                 }
                 .frame(maxHeight: .infinity)
                 .allowsHitTesting(activePanel == nil)
@@ -203,28 +199,36 @@ struct LandscapeCameraLayout: View {
     }
 
     private var leftStatusRail: some View {
-        VStack(spacing: 7) {
-            metricPill(camera.exposureMode == .automatic
-                ? String(format: "%+.1f EV", camera.exposureTargetBias)
-                : shutterAngleLabel, symbol: "timer")
-            metricPill("ISO \(Int(camera.iso.rounded()))", symbol: "camera.aperture")
-            metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
-            metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
-            metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
+        VStack(spacing: 0) {
+            VStack(spacing: 7) {
+                metricPill(camera.exposureMode == .automatic
+                    ? String(format: "%+.1f EV", camera.exposureTargetBias)
+                    : shutterAngleLabel, symbol: "timer")
+                metricPill("ISO \(Int(camera.iso.rounded()))", symbol: "camera.aperture")
+                metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
+                metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
+                metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
+            }
+
+            Spacer(minLength: 8)
 
             Circle()
                 .fill(camera.isRunning ? Color.green : Color.orange)
-                .frame(width: 7, height: 7)
+                .frame(width: 8, height: 8)
                 .shadow(color: camera.isRunning ? .green.opacity(0.6) : .clear, radius: 5)
+
+            Spacer(minLength: 8)
 
             exposureBiasSlider
                 .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
                 .disabled(camera.exposureMode != .automatic)
         }
+        .frame(maxHeight: .infinity)
+        .padding(.vertical, 8)
     }
 
     private var rightActionRail: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
             railButton("arrow.triangle.2.circlepath") {
                 camera.switchCamera()
             }
@@ -232,11 +236,6 @@ struct LandscapeCameraLayout: View {
             .opacity(camera.isRecording || !camera.isRunning ? 0.4 : 1)
 
             Spacer(minLength: 0)
-
-            railButton("viewfinder.circle") {
-                selectedControl = .focus
-                togglePanel(.controls)
-            }
 
             Button {
                 if camera.isRecording {
@@ -246,20 +245,20 @@ struct LandscapeCameraLayout: View {
                 }
             } label: {
                 Circle()
-                    .stroke(.white.opacity(0.86), lineWidth: 2.5)
-                    .frame(width: 60, height: 60)
+                    .stroke(.white.opacity(0.92), lineWidth: 4)
+                    .frame(width: 88, height: 88)
                     .overlay {
                         if camera.isRecording {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(Color.red)
-                                .frame(width: 23, height: 23)
+                                .frame(width: 30, height: 30)
                         } else {
                             Circle()
-                                .fill(Color(red: 0.86, green: 0.12, blue: 0.09))
-                                .frame(width: 48, height: 48)
+                                .fill(Color(red: 0.88, green: 0.10, blue: 0.08))
+                                .frame(width: 74, height: 74)
                         }
                     }
-                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                    .shadow(color: .black.opacity(0.38), radius: 9, y: 3)
             }
             .buttonStyle(.plain)
             .disabled(!camera.isRunning)
@@ -277,9 +276,9 @@ struct LandscapeCameraLayout: View {
     }
 
     private var inPreviewToolRail: some View {
-        VStack(spacing: 0) {
-            previewToolButton("camera.aperture") {
-                selectedControl = .format
+        VStack(spacing: 2) {
+            previewToolButton("viewfinder") {
+                selectedControl = .focus
                 togglePanel(.controls)
             }
             previewToolDivider
@@ -293,12 +292,13 @@ struct LandscapeCameraLayout: View {
                 togglePanel(.controls)
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 12)
+        .frame(width: 78)
         .background {
             Capsule()
                 .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(.black.opacity(0.34)))
-                .overlay(Capsule().stroke(.white.opacity(0.08), lineWidth: 1))
+                .overlay(Capsule().fill(.black.opacity(0.38)))
+                .overlay(Capsule().stroke(.white.opacity(0.10), lineWidth: 1))
         }
     }
 
@@ -398,7 +398,7 @@ struct LandscapeCameraLayout: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .frame(width: 184, alignment: .leading)
+        .frame(width: 246, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -431,8 +431,9 @@ struct LandscapeCameraLayout: View {
                     Text(lens.title.replacingOccurrences(of: " ", with: "\n"))
                         .font(.system(size: camera.selectedLensID == lens.id ? 11 : 10, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
                         .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.76))
-                        .frame(width: 40, height: 38)
-                        .background(camera.selectedLensID == lens.id ? .black.opacity(0.7) : .black.opacity(0.28), in: Capsule())
+                        .frame(width: 56, height: 56)
+                        .background(camera.selectedLensID == lens.id ? .black.opacity(0.76) : .black.opacity(0.38), in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(camera.selectedLensID == lens.id ? 0.20 : 0.10), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(camera.isRecording)
@@ -507,26 +508,26 @@ struct LandscapeCameraLayout: View {
     private func metricPill(_ value: String, symbol: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-                .font(.system(size: 8, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.white.opacity(0.52))
             Text(value)
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(.yellow.opacity(0.92))
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
         }
-        .padding(.horizontal, 6)
-        .frame(width: 62, height: 24)
-        .background(.white.opacity(0.08), in: Capsule())
+        .padding(.horizontal, 10)
+        .frame(width: 100, height: 30, alignment: .leading)
+        .background(.white.opacity(0.09), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
     }
 
     private func railButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
-                .frame(width: 44, height: 44)
+                .font(.system(size: 25, weight: .medium))
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(width: 70, height: 70)
                 .background(.white.opacity(0.11), in: Circle())
                 .overlay(Circle().stroke(.white.opacity(0.08), lineWidth: 1))
         }
@@ -536,9 +537,9 @@ struct LandscapeCameraLayout: View {
     private func previewToolButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
-                .frame(width: 43, height: 43)
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(width: 64, height: 64)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
