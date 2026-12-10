@@ -24,6 +24,10 @@ struct LandscapeCameraLayout: View {
     @State private var selectedAspectRatio = "关闭"
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
+    @State private var zoomDragValue: Double?
+    @State private var lastZoomHardwareUpdate: TimeInterval = 0
+    @State private var exposureBiasDragValue: Double?
+    @State private var lastExposureBiasHardwareUpdate: TimeInterval = 0
     @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
 
@@ -78,9 +82,22 @@ struct LandscapeCameraLayout: View {
                                     zoomAtGestureStart = camera.zoomFactor
                                     isZooming = true
                                 }
-                                camera.setZoomFactor(zoomAtGestureStart * scale)
+                                let requestedZoom = zoomAtGestureStart * scale
+                                zoomDragValue = requestedZoom
+                                let now = ProcessInfo.processInfo.systemUptime
+                                if lastZoomHardwareUpdate == 0 || now - lastZoomHardwareUpdate >= 0.12 {
+                                    lastZoomHardwareUpdate = now
+                                    camera.setZoomFactor(requestedZoom)
+                                }
                             }
-                            .onEnded { _ in isZooming = false }
+                            .onEnded { _ in
+                                if let finalZoom = zoomDragValue {
+                                    camera.setZoomFactor(finalZoom)
+                                }
+                                zoomDragValue = nil
+                                lastZoomHardwareUpdate = 0
+                                isZooming = false
+                            }
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
 
@@ -463,7 +480,8 @@ struct LandscapeCameraLayout: View {
         GeometryReader { geometry in
             let lower = camera.minimumExposureTargetBias
             let upper = max(lower + 0.01, camera.maximumExposureTargetBias)
-            let fraction = min(max((camera.exposureTargetBias - lower) / (upper - lower), 0), 1)
+            let displayedBias = exposureBiasDragValue ?? camera.exposureTargetBias
+            let fraction = min(max((displayedBias - lower) / (upper - lower), 0), 1)
 
             ZStack {
                 Capsule()
@@ -486,7 +504,20 @@ struct LandscapeCameraLayout: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
                         let normalized = min(max(1 - gesture.location.y / max(geometry.size.height, 1), 0), 1)
-                        camera.setExposureTargetBias(lower + normalized * (upper - lower))
+                        let nextBias = min(max(lower + normalized * (upper - lower), lower), upper)
+                        exposureBiasDragValue = nextBias
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if lastExposureBiasHardwareUpdate == 0 || now - lastExposureBiasHardwareUpdate >= 0.12 {
+                            lastExposureBiasHardwareUpdate = now
+                            camera.setExposureTargetBias(nextBias)
+                        }
+                    }
+                    .onEnded { _ in
+                        if let finalBias = exposureBiasDragValue {
+                            camera.setExposureTargetBias(finalBias)
+                        }
+                        exposureBiasDragValue = nil
+                        lastExposureBiasHardwareUpdate = 0
                     }
             )
         }
