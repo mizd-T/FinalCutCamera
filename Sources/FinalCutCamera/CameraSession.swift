@@ -72,6 +72,7 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var minimumShutterSeconds: Double = 1.0 / 8000.0
     @Published private(set) var maximumShutterSeconds: Double = 1.0 / 4.0
     @Published private(set) var whiteBalanceKelvin: Double = 5000
+    @Published private(set) var whiteBalanceTint: Double = 0
     @Published private(set) var focusPosition: Double = 0.5
     @Published private(set) var zoomFactor: Double = 1
     @Published private(set) var maximumZoomFactor: Double = 6
@@ -487,13 +488,21 @@ final class CameraSession: NSObject, ObservableObject {
     }
 
     func setWhiteBalanceKelvin(_ kelvin: Double) {
+        setWhiteBalance(temperature: kelvin, tint: whiteBalanceTint)
+    }
+
+    func setWhiteBalance(temperature kelvin: Double, tint: Double) {
         sessionQueue.async { [weak self] in
-            guard let self, self.whiteBalanceIsManual, let device = self.activeDevice, device.isWhiteBalanceModeSupported(.locked) else { return }
-            let temperature = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
+            guard let self,
+                  self.whiteBalanceIsManual,
+                  let device = self.activeDevice,
+                  device.isWhiteBalanceModeSupported(.locked) else { return }
+
+            let values = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
                 temperature: Float(kelvin),
-                tint: 0
+                tint: Float(tint)
             )
-            let requestedGains = device.deviceWhiteBalanceGains(for: temperature)
+            let requestedGains = device.deviceWhiteBalanceGains(for: values)
             let maximumGain = device.maxWhiteBalanceGain
             let gains = AVCaptureDevice.WhiteBalanceGains(
                 redGain: min(max(1, requestedGains.redGain), maximumGain),
@@ -505,9 +514,12 @@ final class CameraSession: NSObject, ObservableObject {
                 try device.lockForConfiguration()
                 defer { device.unlockForConfiguration() }
                 device.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
-                DispatchQueue.main.async { self.whiteBalanceKelvin = kelvin }
+                DispatchQueue.main.async {
+                    self.whiteBalanceKelvin = kelvin
+                    self.whiteBalanceTint = tint
+                }
             } catch {
-                self.publishStatus("色温调整失败：\(error.localizedDescription)")
+                self.publishStatus("白平衡调整失败：\(error.localizedDescription)")
             }
         }
     }
@@ -768,7 +780,9 @@ final class CameraSession: NSObject, ObservableObject {
         let maxISO = Double(device.activeFormat.maxISO)
         let minShutter = max(0.0001, device.activeFormat.minExposureDuration.seconds)
         let maxShutter = max(minShutter, device.activeFormat.maxExposureDuration.seconds)
-        let temperature = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
+        let whiteBalanceValues = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains)
+        let temperature = whiteBalanceValues.temperature
+        let tint = whiteBalanceValues.tint
         let maxZoom = min(Double(device.activeFormat.videoMaxZoomFactor), 10)
         let minExposureBias = Double(device.minExposureTargetBias)
         let maxExposureBias = Double(device.maxExposureTargetBias)
@@ -805,6 +819,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.maximumShutterSeconds = maxShutter
             self.shutterSeconds = min(max(newShutter, minShutter), maxShutter)
             self.whiteBalanceKelvin = Double(temperature)
+            self.whiteBalanceTint = Double(tint)
             self.focusPosition = newFocus
             self.maximumZoomFactor = max(1, maxZoom)
             self.zoomFactor = newZoom
