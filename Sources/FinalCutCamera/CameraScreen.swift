@@ -18,13 +18,14 @@ struct CameraScreen: View {
     var body: some View {
         GeometryReader { geometry in
             let isLandscape = geometry.size.width > geometry.size.height
-            let leftRailWidth = min(max(geometry.size.height * 0.20, 120), 148)
-            let rightRailWidth = min(max(geometry.size.height * 0.20, 120), 148)
+            // Match the reference's narrow, balanced side gutters.
+            let leftRailWidth = min(max(geometry.size.height * 0.25, 88), 104)
+            let rightRailWidth = min(max(geometry.size.height * 0.25, 88), 104)
             let landscapeViewfinderWidth = max(
                 0,
                 geometry.size.width - leftRailWidth - rightRailWidth - 32
             )
-            let landscapeViewfinderHeight = max(0, geometry.size.height - 48)
+            let landscapeViewfinderHeight = max(0, geometry.size.height - 24)
             let landscapePreviewHeight = min(
                 landscapeViewfinderHeight,
                 landscapeViewfinderWidth * 9 / 16
