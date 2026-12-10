@@ -28,13 +28,9 @@ struct LandscapeCameraLayout: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let leftRailWidth = min(max(geometry.size.height * 0.16, 54), 68)
             let rightRailWidth = min(max(geometry.size.height * 0.23, 68), 92)
 
             HStack(spacing: 8) {
-                leftStatusRail
-                    .frame(width: leftRailWidth)
-
                 viewfinder
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -68,6 +64,13 @@ struct LandscapeCameraLayout: View {
             let controlsPanelHeight = min(285, previewHeight * 0.59)
 
             ZStack {
+                leftStatusRail
+                    .frame(width: 62)
+                    .padding(.leading, 10)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .zIndex(2)
+
                 focusGuide
                     .allowsHitTesting(false)
 
@@ -208,19 +211,14 @@ struct LandscapeCameraLayout: View {
             metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
             metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
 
-            Spacer(minLength: 0)
-
             Circle()
                 .fill(camera.isRunning ? Color.green : Color.orange)
                 .frame(width: 7, height: 7)
                 .shadow(color: camera.isRunning ? .green.opacity(0.6) : .clear, radius: 5)
 
-            Spacer(minLength: 0)
-
             exposureBiasSlider
                 .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
                 .disabled(camera.exposureMode != .automatic)
-                .padding(.bottom, 8)
         }
         .frame(maxHeight: .infinity)
     }
