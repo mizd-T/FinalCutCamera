@@ -18,11 +18,10 @@ struct CameraScreen: View {
     var body: some View {
         GeometryReader { geometry in
             let isLandscape = geometry.size.width > geometry.size.height
-            let leftRailWidth = min(max(geometry.size.height * 0.16, 54), 68)
             let rightRailWidth = min(max(geometry.size.height * 0.23, 68), 92)
             let landscapeViewfinderWidth = max(
                 0,
-                geometry.size.width - 32 - leftRailWidth - rightRailWidth
+                geometry.size.width - 24 - rightRailWidth
             )
             let landscapeViewfinderHeight = max(0, geometry.size.height - 16)
             let landscapePreviewHeight = min(
@@ -31,7 +30,7 @@ struct CameraScreen: View {
             )
             let landscapePreviewWidth = landscapePreviewHeight * 16 / 9
             let landscapePreviewCenterX = geometry.size.width / 2
-                + (leftRailWidth - rightRailWidth) / 2
+                - (8 + rightRailWidth) / 2
 
             ZStack {
                 Color.black.ignoresSafeArea()
