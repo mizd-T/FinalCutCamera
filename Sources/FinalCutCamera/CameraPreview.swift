@@ -54,6 +54,18 @@ final class PreviewView: UIView {
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        refreshRotationCoordinator()
+        applyCurrentPreviewRotation()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshRotationCoordinator()
+        applyCurrentPreviewRotation()
+    }
+
     func configure(with session: AVCaptureSession) {
         if previewLayer.session !== session {
             previewLayer.session = session
@@ -110,8 +122,15 @@ final class PreviewView: UIView {
             \.videoRotationAngleForHorizonLevelPreview,
             options: [.initial, .new]
         ) { [weak self] coordinator, _ in
-            self?.applyPreviewRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
+            DispatchQueue.main.async {
+                self?.applyPreviewRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
+            }
         }
+    }
+
+    private func applyCurrentPreviewRotation() {
+        guard #available(iOS 17.0, *), let rotationCoordinator else { return }
+        applyPreviewRotation(rotationCoordinator.videoRotationAngleForHorizonLevelPreview)
     }
 
     private func applyPreviewRotation(_ angle: CGFloat) {
