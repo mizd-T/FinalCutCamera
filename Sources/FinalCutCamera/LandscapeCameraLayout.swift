@@ -25,9 +25,7 @@ struct LandscapeCameraLayout: View {
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
     @State private var zoomDragValue: Double?
-    @State private var lastZoomHardwareUpdate: TimeInterval = 0
     @State private var exposureBiasDragValue: Double?
-    @State private var lastExposureBiasHardwareUpdate: TimeInterval = 0
     @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
 
@@ -82,22 +80,13 @@ struct LandscapeCameraLayout: View {
                                     zoomAtGestureStart = camera.zoomFactor
                                     isZooming = true
                                 }
-                                let requestedZoom = zoomAtGestureStart * scale
-                                zoomDragValue = requestedZoom
-                                let now = ProcessInfo.processInfo.systemUptime
-                                if lastZoomHardwareUpdate == 0 {
-                                    lastZoomHardwareUpdate = now
-                                } else if now - lastZoomHardwareUpdate >= 0.12 {
-                                    lastZoomHardwareUpdate = now
-                                    camera.setZoomFactor(requestedZoom)
-                                }
+                                zoomDragValue = zoomAtGestureStart * scale
                             }
                             .onEnded { _ in
                                 if let finalZoom = zoomDragValue {
                                     camera.setZoomFactor(finalZoom)
                                 }
                                 zoomDragValue = nil
-                                lastZoomHardwareUpdate = 0
                                 isZooming = false
                             }
                     )
@@ -508,20 +497,12 @@ struct LandscapeCameraLayout: View {
                         let normalized = min(max(1 - gesture.location.y / max(geometry.size.height, 1), 0), 1)
                         let nextBias = min(max(lower + normalized * (upper - lower), lower), upper)
                         exposureBiasDragValue = nextBias
-                        let now = ProcessInfo.processInfo.systemUptime
-                        if lastExposureBiasHardwareUpdate == 0 {
-                            lastExposureBiasHardwareUpdate = now
-                        } else if now - lastExposureBiasHardwareUpdate >= 0.12 {
-                            lastExposureBiasHardwareUpdate = now
-                            camera.setExposureTargetBias(nextBias)
-                        }
                     }
                     .onEnded { _ in
                         if let finalBias = exposureBiasDragValue {
                             camera.setExposureTargetBias(finalBias)
                         }
                         exposureBiasDragValue = nil
-                        lastExposureBiasHardwareUpdate = 0
                     }
             )
         }
