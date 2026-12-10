@@ -17,6 +17,7 @@ targets:
     info:
       path: Info.plist
       properties:
+        UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
