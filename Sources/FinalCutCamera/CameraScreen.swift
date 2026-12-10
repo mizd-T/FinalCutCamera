@@ -13,20 +13,83 @@ struct CameraScreen: View {
     @State private var selectedControl: CameraControlSection = .exposure
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
+    @State private var pendingLandscapeZoomFactor: Double?
 
     var body: some View {
         GeometryReader { geometry in
+            let isLandscape = geometry.size.width > geometry.size.height
+            let leftRailWidth = min(max(geometry.size.height * 0.16, 54), 68)
+            let rightRailWidth = min(max(geometry.size.height * 0.23, 68), 92)
+            let landscapeViewfinderWidth = max(
+                0,
+                geometry.size.width - 32 - leftRailWidth - rightRailWidth
+            )
+            let landscapeViewfinderHeight = max(0, geometry.size.height - 16)
+            let landscapePreviewHeight = min(
+                landscapeViewfinderHeight,
+                landscapeViewfinderWidth * 9 / 16
+            )
+            let landscapePreviewWidth = landscapePreviewHeight * 16 / 9
+            let landscapePreviewCenterX = geometry.size.width / 2
+                + (leftRailWidth - rightRailWidth) / 2
+
             ZStack {
                 Color.black.ignoresSafeArea()
 
                 if camera.authorizationGranted {
-                    if geometry.size.width > geometry.size.height {
+                    // Keep exactly one preview UIView alive across orientation
+                    // changes. Only its frame changes; the capture session and
+                    // AVCaptureVideoPreviewLayer are not recreated.
+                    CameraPreview(session: camera.session, onFocus: camera.focus(at:))
+                        .frame(
+                            width: isLandscape ? landscapePreviewWidth : geometry.size.width,
+                            height: isLandscape ? landscapePreviewHeight : geometry.size.height
+                        )
+                        .clipShape(
+                            RoundedRectangle(
+                                cornerRadius: isLandscape ? 15 : 0,
+                                style: .continuous
+                            )
+                        )
+                        .position(
+                            x: isLandscape ? landscapePreviewCenterX : geometry.size.width / 2,
+                            y: geometry.size.height / 2
+                        )
+                        .contentShape(Rectangle())
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { scale in
+                                    if !isZooming {
+                                        zoomAtGestureStart = camera.zoomFactor
+                                        isZooming = true
+                                    }
+
+                                    let nextZoom = zoomAtGestureStart * scale
+                                    if isLandscape {
+                                        pendingLandscapeZoomFactor = nextZoom
+                                    } else {
+                                        camera.setZoomFactor(nextZoom)
+                                    }
+                                }
+                                .onEnded { _ in
+                                    if isLandscape, let finalZoom = pendingLandscapeZoomFactor {
+                                        camera.setZoomFactor(finalZoom)
+                                    }
+                                    pendingLandscapeZoomFactor = nil
+                                    isZooming = false
+                                }
+                        )
+                        .zIndex(0)
+
+                    if isLandscape {
                         LandscapeCameraLayout(camera: camera) {
                             camera.refreshRecordings()
                             activeSheet = .media
                         }
+                        .zIndex(1)
                     } else {
                         portraitCamera(in: geometry)
+                            .zIndex(1)
                     }
                 } else {
                     permissionView
@@ -60,24 +123,6 @@ struct CameraScreen: View {
         // ratio must never size the root SwiftUI preview container.
         GeometryReader { canvas in
             ZStack {
-                Color.black
-
-                CameraPreview(session: camera.session, onFocus: camera.focus(at:))
-                    .frame(width: canvas.size.width, height: canvas.size.height)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { scale in
-                                if !isZooming {
-                                    zoomAtGestureStart = camera.zoomFactor
-                                    isZooming = true
-                                }
-                                camera.setZoomFactor(zoomAtGestureStart * scale)
-                            }
-                            .onEnded { _ in isZooming = false }
-                    )
-
                 VStack(spacing: 0) {
                     topBar
                         .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
@@ -100,7 +145,6 @@ struct CameraScreen: View {
             .clipped()
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
-        .background(Color.black)
     }
 
     private var permissionView: some View {
