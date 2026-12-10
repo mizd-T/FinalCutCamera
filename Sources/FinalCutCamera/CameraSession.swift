@@ -46,12 +46,14 @@ struct CameraFormatOption: Identifiable, Hashable {
     }
 }
 
-final class CameraSession: NSObject, ObservableObject {
+final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
 
     @Published private(set) var authorizationGranted = false
     @Published private(set) var isRunning = false
     @Published private(set) var isRecording = false
+    @Published private(set) var audioLevel: Double = 0
+    @Published private(set) var audioPeak: Double = 0
     @Published private(set) var status = "正在准备相机…"
     @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
     @Published private(set) var deviceName = "后置摄像头"
@@ -85,6 +87,9 @@ final class CameraSession: NSObject, ObservableObject {
 
     private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
     private let movieOutput = AVCaptureMovieFileOutput()
+    private let audioDataOutput = AVCaptureAudioDataOutput()
+    private var audioMeterTimer: DispatchSourceTimer?
+    private let audioSampleQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.audio-meter", qos: .userInitiated)
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
@@ -683,6 +688,14 @@ final class CameraSession: NSObject, ObservableObject {
                 .appendingPathComponent("FinalCutCamera-\(UUID().uuidString)")
                 .appendingPathExtension("mov")
             self.movieOutput.startRecording(to: url, recordingDelegate: self.recordingDelegate)
+            if microphoneGranted {
+                self.startAudioMeterPolling()
+            } else {
+                DispatchQueue.main.async {
+                    self.audioLevel = 0
+                    self.audioPeak = 0
+                }
+            }
             DispatchQueue.main.async {
                 self.isRecording = true
                 self.status = microphoneGranted ? "正在录制视频与音频…" : "正在录制视频（没有麦克风权限，视频将无声）。"
@@ -693,6 +706,7 @@ final class CameraSession: NSObject, ObservableObject {
     func stopRecording() {
         sessionQueue.async { [weak self] in
             guard let self, self.movieOutput.isRecording else { return }
+            self.stopAudioMeterPolling()
             self.movieOutput.stopRecording()
             self.publishStatus("正在完成视频文件…")
         }
@@ -726,6 +740,10 @@ final class CameraSession: NSObject, ObservableObject {
                 return
             }
             self.session.addOutput(self.movieOutput)
+            if self.session.canAddOutput(self.audioDataOutput) {
+                self.session.addOutput(self.audioDataOutput)
+                self.audioDataOutput.setSampleBufferDelegate(self, queue: self.audioSampleQueue)
+            }
             self.session.commitConfiguration()
             self.applyDefaultFrameRate(to: device)
             self.isConfigured = true
@@ -753,6 +771,44 @@ final class CameraSession: NSObject, ObservableObject {
             audioInput = input
         }
         session.commitConfiguration()
+    }
+
+    private func startAudioMeterPolling() {
+        stopAudioMeterPolling()
+        let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.movieOutput.isRecording,
+                  let connection = self.audioDataOutput.connections.first else {
+                DispatchQueue.main.async {
+                    self?.audioLevel = 0
+                    self?.audioPeak = 0
+                }
+                return
+            }
+
+            let channels = connection.audioChannels
+            let averageDB = channels.map { Double($0.averagePowerLevel) }.max() ?? -60
+            let peakDB = channels.map { Double($0.peakHoldLevel) }.max() ?? -60
+            let average = min(max((averageDB + 60) / 60, 0), 1)
+            let peak = min(max((peakDB + 60) / 60, 0), 1)
+
+            DispatchQueue.main.async {
+                self.audioLevel = average
+                self.audioPeak = peak
+            }
+        }
+        audioMeterTimer = timer
+        timer.resume()
+    }
+
+    private func stopAudioMeterPolling() {
+        audioMeterTimer?.cancel()
+        audioMeterTimer = nil
+        DispatchQueue.main.async {
+            self.audioLevel = 0
+            self.audioPeak = 0
+        }
     }
 
     private func applyDefaultFrameRate(to device: AVCaptureDevice) {
@@ -868,6 +924,7 @@ final class CameraSession: NSObject, ObservableObject {
     }
 
     private func finishRecording(at temporaryURL: URL, error: Error?) {
+        stopAudioMeterPolling()
         guard error == nil else {
             let message = error?.localizedDescription ?? "未知错误"
             DispatchQueue.main.async {
