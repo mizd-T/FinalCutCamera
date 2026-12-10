@@ -652,7 +652,6 @@ private struct LandscapeValueDial: View {
     var step: Double? = nil
 
     @State private var dragValue: Double?
-    @State private var lastHardwareUpdate: TimeInterval = 0
 
     private var fraction: Double {
         let displayedValue = dragValue ?? value
@@ -703,17 +702,9 @@ private struct LandscapeValueDial: View {
                             }
                             next = min(max(next, range.lowerBound), range.upperBound)
 
-                            // Keep the visual indicator attached to the finger, but avoid
-                            // flooding AVCaptureDevice with one configuration per touch event.
+                            // Track the finger locally. Do not enqueue hardware work
+                            // while the gesture is active; apply one final value on release.
                             dragValue = next
-                            let now = ProcessInfo.processInfo.systemUptime
-                            if lastHardwareUpdate == 0 {
-                                // Do not touch camera hardware on the first gesture event.
-                                lastHardwareUpdate = now
-                            } else if now - lastHardwareUpdate >= 0.12 {
-                                lastHardwareUpdate = now
-                                value = next
-                            }
                         }
                         .onEnded { _ in
                             // Always apply the exact final value when the user releases.
@@ -721,7 +712,6 @@ private struct LandscapeValueDial: View {
                                 value = finalValue
                             }
                             dragValue = nil
-                            lastHardwareUpdate = 0
                         }
                 )
             }
