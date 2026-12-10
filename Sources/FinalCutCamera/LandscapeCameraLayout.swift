@@ -21,23 +21,25 @@ struct LandscapeCameraLayout: View {
     @State private var aspectGuidesEnabled = false
     @State private var gridEnabled = false
     @State private var levelEnabled = false
+    @State private var selectedAspectRatio = "关闭"
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
     @State private var recordingStartedAt: Date?
 
     var body: some View {
         GeometryReader { geometry in
-            let railWidth = min(max(geometry.size.height * 0.23, 65), 92)
+            let leftRailWidth = min(max(geometry.size.height * 0.16, 54), 68)
+            let rightRailWidth = min(max(geometry.size.height * 0.23, 68), 92)
 
             HStack(spacing: 8) {
                 leftStatusRail
-                    .frame(width: railWidth)
+                    .frame(width: leftRailWidth)
 
                 viewfinder
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 rightActionRail
-                    .frame(width: railWidth)
+                    .frame(width: rightRailWidth)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
@@ -100,14 +102,26 @@ struct LandscapeCameraLayout: View {
                 }
 
                 VStack {
-                    HStack {
+                    HStack(alignment: .top) {
                         deviceInfoCard
                         Spacer(minLength: 0)
+                        Button {
+                            selectedControl = .format
+                            togglePanel(.controls)
+                        } label: {
+                            Image(systemName: "sun.max")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .frame(width: 43, height: 43)
+                                .background(.black.opacity(0.42), in: Circle())
+                                .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("相机设置")
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(10)
-                .allowsHitTesting(false)
 
                 HStack {
                     Spacer()
@@ -138,6 +152,7 @@ struct LandscapeCameraLayout: View {
                         aspectGuidesEnabled: $aspectGuidesEnabled,
                         gridEnabled: $gridEnabled,
                         levelEnabled: $levelEnabled,
+                        selectedAspectRatio: $selectedAspectRatio,
                         onClose: { closePanel() }
                     )
                     .frame(width: panelWidth, height: monitorPanelHeight)
@@ -192,11 +207,14 @@ struct LandscapeCameraLayout: View {
     }
 
     private var leftStatusRail: some View {
-        VStack(spacing: 8) {
-            metricPill(label: "ISO", value: "\(Int(camera.iso.rounded()))")
-            metricPill(label: camera.focusMode == .automatic ? "AF" : "MF", value: camera.focusMode == .automatic ? "自动" : "手动")
-            metricPill(label: "WB", value: "\(Int(camera.whiteBalanceKelvin.rounded()))K")
-            metricPill(label: "ZOOM", value: String(format: "%.1f×", camera.zoomFactor))
+        VStack(spacing: 7) {
+            metricPill(camera.exposureMode == .automatic
+                ? String(format: "%+.1f EV", camera.exposureTargetBias)
+                : shutterAngleLabel, symbol: "timer")
+            metricPill("ISO \(Int(camera.iso.rounded()))", symbol: "camera.aperture")
+            metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
+            metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
+            metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
 
             exposureBiasSlider
                 .opacity(camera.exposureMode == .automatic ? 1 : 0.35)
@@ -223,8 +241,9 @@ struct LandscapeCameraLayout: View {
 
             Spacer(minLength: 0)
 
-            railButton("waveform.path") {
-                togglePanel(.monitor)
+            railButton("viewfinder.circle") {
+                selectedControl = .focus
+                togglePanel(.controls)
             }
 
             Button {
@@ -267,8 +286,8 @@ struct LandscapeCameraLayout: View {
 
     private var inPreviewToolRail: some View {
         VStack(spacing: 0) {
-            previewToolButton("camera.metering.center.weighted") {
-                selectedControl = .exposure
+            previewToolButton("camera.aperture") {
+                selectedControl = .format
                 togglePanel(.controls)
             }
             previewToolDivider
@@ -278,7 +297,7 @@ struct LandscapeCameraLayout: View {
             }
             previewToolDivider
             previewToolButton("slider.horizontal.3") {
-                selectedControl = .focus
+                selectedControl = .exposure
                 togglePanel(.controls)
             }
         }
@@ -331,11 +350,11 @@ struct LandscapeCameraLayout: View {
                         .frame(width: geometry.size.width, height: cropHeight)
                 }
 
-                if aspectGuidesEnabled {
+                if aspectGuidesEnabled && selectedAspectRatio != "关闭" {
                     Rectangle()
-                        .stroke(.white.opacity(0.42), lineWidth: 1)
-                        .aspectRatio(2.35, contentMode: .fit)
-                        .frame(maxWidth: geometry.size.width - 42)
+                        .stroke(.white.opacity(0.52), lineWidth: 1)
+                        .aspectRatio(selectedAspectRatioValue, contentMode: .fit)
+                        .frame(maxWidth: geometry.size.width - 42, maxHeight: geometry.size.height - 30)
                 }
 
                 if gridEnabled {
@@ -386,7 +405,7 @@ struct LandscapeCameraLayout: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .frame(width: 158, alignment: .leading)
+        .frame(width: 184, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -461,18 +480,34 @@ struct LandscapeCameraLayout: View {
         .accessibilityLabel("曝光补偿")
     }
 
-    private func metricPill(label: String, value: String) -> some View {
-        VStack(spacing: 1) {
-            Text(label)
+    private var shutterAngleLabel: String {
+        let angle = max(1, min(360, 360 * camera.shutterSeconds * Double(max(camera.frameRate, 1))))
+        return "\(Int(angle.rounded()))°"
+    }
+
+    private var selectedAspectRatioValue: CGFloat {
+        switch selectedAspectRatio {
+        case "正方形": return 1
+        case "4:3": return 4.0 / 3.0
+        case "16:9": return 16.0 / 9.0
+        case "2.35:1": return 2.35
+        default: return 16.0 / 9.0
+        }
+    }
+
+    private func metricPill(_ value: String, symbol: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
                 .font(.system(size: 8, weight: .medium))
-                .foregroundStyle(.white.opacity(0.54))
+                .foregroundStyle(.white.opacity(0.52))
             Text(value)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .foregroundStyle(.yellow.opacity(0.9))
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .foregroundStyle(.yellow.opacity(0.92))
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
         }
-        .frame(width: 60, height: 30)
+        .padding(.horizontal, 6)
+        .frame(width: 62, height: 24)
         .background(.white.opacity(0.08), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
     }
