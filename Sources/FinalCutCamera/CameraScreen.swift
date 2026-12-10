@@ -56,40 +56,51 @@ struct CameraScreen: View {
     }
 
     private func portraitCamera(in geometry: GeometryProxy) -> some View {
-        ZStack {
-            CameraPreview(session: camera.session, onFocus: camera.focus(at:))
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { scale in
-                            if !isZooming {
-                                zoomAtGestureStart = camera.zoomFactor
-                                isZooming = true
+        // Keep the app canvas full-screen. The camera sensor's native aspect
+        // ratio must never size the root SwiftUI preview container.
+        GeometryReader { canvas in
+            ZStack {
+                Color.black
+
+                CameraPreview(session: camera.session, onFocus: camera.focus(at:))
+                    .frame(width: canvas.size.width, height: canvas.size.height)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { scale in
+                                if !isZooming {
+                                    zoomAtGestureStart = camera.zoomFactor
+                                    isZooming = true
+                                }
+                                camera.setZoomFactor(zoomAtGestureStart * scale)
                             }
-                            camera.setZoomFactor(zoomAtGestureStart * scale)
-                        }
-                        .onEnded { _ in isZooming = false }
-                )
+                            .onEnded { _ in isZooming = false }
+                    )
 
-            VStack(spacing: 0) {
-                topBar
-                    .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
+                VStack(spacing: 0) {
+                    topBar
+                        .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
 
-                Spacer(minLength: 12)
+                    Spacer(minLength: 12)
 
-                if camera.lensOptions.count > 1 {
-                    lensSelector
-                        .padding(.bottom, 18)
+                    if camera.lensOptions.count > 1 {
+                        lensSelector
+                            .padding(.bottom, 18)
+                    }
+
+                    Spacer(minLength: 8)
+                    bottomBar
+                        .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
                 }
-
-                Spacer(minLength: 8)
-                bottomBar
-                    .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
+                .padding(.horizontal, 18)
+                .frame(width: canvas.size.width, height: canvas.size.height)
             }
-            .padding(.horizontal, 18)
+            .frame(width: canvas.size.width, height: canvas.size.height)
+            .clipped()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: geometry.size.width, height: geometry.size.height)
+        .background(Color.black)
     }
 
     private var permissionView: some View {
