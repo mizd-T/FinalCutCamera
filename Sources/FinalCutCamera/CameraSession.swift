@@ -46,7 +46,7 @@ struct CameraFormatOption: Identifiable, Hashable {
     }
 }
 
-final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+final class CameraSession: NSObject, ObservableObject {
     let session = AVCaptureSession()
 
     @Published private(set) var authorizationGranted = false
@@ -87,9 +87,7 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
 
     private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
     private let movieOutput = AVCaptureMovieFileOutput()
-    private let audioDataOutput = AVCaptureAudioDataOutput()
     private var audioMeterTimer: DispatchSourceTimer?
-    private let audioSampleQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.audio-meter", qos: .userInitiated)
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
@@ -691,10 +689,7 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
             if microphoneGranted {
                 self.startAudioMeterPolling()
             } else {
-                DispatchQueue.main.async {
-                    self.audioLevels = [0, 0]
-                    self.audioPeaks = [0, 0]
-                }
+                self.stopAudioMeterPolling()
             }
             DispatchQueue.main.async {
                 self.isRecording = true
@@ -740,10 +735,6 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
                 return
             }
             self.session.addOutput(self.movieOutput)
-            if self.session.canAddOutput(self.audioDataOutput) {
-                self.session.addOutput(self.audioDataOutput)
-                self.audioDataOutput.setSampleBufferDelegate(self, queue: self.audioSampleQueue)
-            }
             self.session.commitConfiguration()
             self.applyDefaultFrameRate(to: device)
             self.isConfigured = true
@@ -773,22 +764,13 @@ final class CameraSession: NSObject, ObservableObject, AVCaptureAudioDataOutputS
         session.commitConfiguration()
     }
 
-    func captureOutput(
-        _ output: AVCaptureOutput,
-        didOutput sampleBuffer: CMSampleBuffer,
-        from connection: AVCaptureConnection
-    ) {
-        // AVCaptureAudioChannel exposes the metering values polled by the UI.
-        // Consuming the sample-buffer callback keeps the audio data output active.
-    }
-
     private func startAudioMeterPolling() {
         stopAudioMeterPolling()
         let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(20))
         timer.setEventHandler { [weak self] in
             guard let self, self.movieOutput.isRecording,
-                  let connection = self.audioDataOutput.connections.first else {
+                  let connection = self.movieOutput.connections.first(where: { $0.mediaType == .audio }) else {
                 DispatchQueue.main.async {
                     self?.audioLevels = [0, 0]
                     self?.audioPeaks = [0, 0]
