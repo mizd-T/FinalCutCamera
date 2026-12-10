@@ -28,8 +28,8 @@ struct LandscapeCameraLayout: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let leftRailWidth = min(max(geometry.size.height * 0.20, 120), 148)
-            let rightRailWidth = min(max(geometry.size.height * 0.20, 120), 148)
+            let leftRailWidth = min(max(geometry.size.height * 0.25, 88), 104)
+            let rightRailWidth = min(max(geometry.size.height * 0.25, 88), 104)
 
             HStack(spacing: 8) {
                 leftStatusRail
@@ -42,7 +42,7 @@ struct LandscapeCameraLayout: View {
                     .frame(width: rightRailWidth)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 24)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.clear)
@@ -104,7 +104,7 @@ struct LandscapeCameraLayout: View {
                             Image(systemName: "sun.max")
                                 .font(.system(size: 24, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.92))
-                                .frame(width: 72, height: 72)
+                                .frame(width: 44, height: 44)
                                 .background(.black.opacity(0.42), in: Circle())
                                 .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
                         }
@@ -118,7 +118,7 @@ struct LandscapeCameraLayout: View {
                 HStack {
                     Spacer()
                     lensSelector
-                        .padding(.trailing, 112)
+                        .padding(.trailing, 64)
                 }
                 .frame(maxHeight: .infinity)
                 .allowsHitTesting(activePanel == nil)
@@ -245,7 +245,7 @@ struct LandscapeCameraLayout: View {
             } label: {
                 Circle()
                     .stroke(.white.opacity(0.92), lineWidth: 4)
-                    .frame(width: 88, height: 88)
+                    .frame(width: 60, height: 60)
                     .overlay {
                         if camera.isRecording {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -254,7 +254,7 @@ struct LandscapeCameraLayout: View {
                         } else {
                             Circle()
                                 .fill(Color(red: 0.88, green: 0.10, blue: 0.08))
-                                .frame(width: 74, height: 74)
+                                .frame(width: 50, height: 50)
                         }
                     }
                     .shadow(color: .black.opacity(0.38), radius: 9, y: 3)
@@ -292,7 +292,7 @@ struct LandscapeCameraLayout: View {
             }
         }
         .padding(.vertical, 12)
-        .frame(width: 78)
+        .frame(width: 52)
         .background {
             Capsule()
                 .fill(.ultraThinMaterial)
@@ -397,7 +397,7 @@ struct LandscapeCameraLayout: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .frame(width: 246, alignment: .leading)
+        .frame(width: 184, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -430,7 +430,7 @@ struct LandscapeCameraLayout: View {
                     Text(lens.title.replacingOccurrences(of: " ", with: "\n"))
                         .font(.system(size: camera.selectedLensID == lens.id ? 11 : 10, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
                         .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.76))
-                        .frame(width: 56, height: 56)
+                        .frame(width: 42, height: 42)
                         .background(camera.selectedLensID == lens.id ? .black.opacity(0.76) : .black.opacity(0.38), in: Circle())
                         .overlay(Circle().stroke(.white.opacity(camera.selectedLensID == lens.id ? 0.20 : 0.10), lineWidth: 1))
                 }
@@ -507,16 +507,16 @@ struct LandscapeCameraLayout: View {
     private func metricPill(_ value: String, symbol: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 8, weight: .medium))
                 .foregroundStyle(.white.opacity(0.52))
             Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
                 .foregroundStyle(.yellow.opacity(0.92))
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
         }
-        .padding(.horizontal, 10)
-        .frame(width: 100, height: 30, alignment: .leading)
+        .padding(.horizontal, 7)
+        .frame(width: 58, height: 20, alignment: .leading)
         .background(.white.opacity(0.09), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
     }
@@ -524,9 +524,9 @@ struct LandscapeCameraLayout: View {
     private func railButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 25, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 70, height: 70)
+                .frame(width: 52, height: 52)
                 .background(.white.opacity(0.11), in: Circle())
                 .overlay(Circle().stroke(.white.opacity(0.08), lineWidth: 1))
         }
@@ -538,7 +538,7 @@ struct LandscapeCameraLayout: View {
             Image(systemName: symbol)
                 .font(.system(size: 23, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 64, height: 64)
+                .frame(width: 50, height: 50)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
