@@ -770,7 +770,9 @@ final class CameraSession: NSObject, ObservableObject {
         timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(20))
         timer.setEventHandler { [weak self] in
             guard let self, self.movieOutput.isRecording,
-                  let connection = self.movieOutput.connections.filter { $0.mediaType == .audio }.first else {
+                  let connection = self.movieOutput.connections.first { connection in
+                    connection.inputPorts.contains { $0.mediaType == .audio }
+                } else {
                 DispatchQueue.main.async {
                     self?.audioLevels = [0, 0]
                     self?.audioPeaks = [0, 0]
