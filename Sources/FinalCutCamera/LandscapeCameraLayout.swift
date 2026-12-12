@@ -99,35 +99,7 @@ struct LandscapeCameraLayout: View {
                 }
 
                 VStack {
-                    HStack(alignment: .top) {
-                        if infoCardMinimized {
-                            MinimizedOverlayPill(
-                                title: "iPhone · \(batteryPercent.map { "\($0)%" } ?? "—")",
-                                symbol: "iphone"
-                            ) {
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                                    infoCardMinimized = false
-                                }
-                            }
-                        } else {
-                            deviceInfoCard
-                                .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
-                        }
-                        Spacer(minLength: 0)
-                        Button {
-                            selectedControl = .format
-                            togglePanel(.controls)
-                        } label: {
-                            Image(systemName: "sun.max")
-                                .font(.system(size: 24, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .frame(width: 46, height: 46)
-                                .background(.black.opacity(0.42), in: Circle())
-                                .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("相机设置")
-                    }
+                    viewfinderTopBar
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 10)
@@ -553,6 +525,41 @@ struct LandscapeCameraLayout: View {
             .accessibilityValue(camera.isRecording ? "正在监测麦克风输入" : "开始录制后显示音量")
         }
         .frame(width: 34, height: 86)
+    }
+
+    /// Info card (or minimized pill) + settings button across the
+    /// top of the viewfinder. Extracted from the viewfinder ZStack
+    /// to keep that expression within the type checker's budget.
+    private var viewfinderTopBar: some View {
+        HStack(alignment: .top) {
+            if infoCardMinimized {
+                MinimizedOverlayPill(
+                    title: "iPhone · \(batteryPercent.map { "\($0)%" } ?? "—")",
+                    symbol: "iphone"
+                ) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                        infoCardMinimized = false
+                    }
+                }
+            } else {
+                deviceInfoCard
+                    .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
+            }
+            Spacer(minLength: 0)
+            Button {
+                selectedControl = .format
+                togglePanel(.controls)
+            } label: {
+                Image(systemName: "sun.max")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 46, height: 46)
+                    .background(.black.opacity(0.42), in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("相机设置")
+        }
     }
 
     /// Histogram / parade cards stacked bottom-left, each swiping up

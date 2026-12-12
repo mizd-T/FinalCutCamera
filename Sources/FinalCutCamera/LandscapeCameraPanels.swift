@@ -36,94 +36,9 @@ struct LandscapeMonitorPanel: View {
             // Scrollable so the extra rows (parade / peaking color /
             // audio meter) never clip on short landscape screens.
             ScrollView(showsIndicators: false) {
-            VStack(spacing: 11) {
-            if page == 0 {
-                HStack(spacing: 9) {
-                    monitorOption(
-                        "直方图",
-                        symbol: "chart.bar.xaxis",
-                        isOn: $waveformEnabled
-                    )
-                    monitorOption(
-                        "列示图",
-                        symbol: "waveform.path.ecg",
-                        isOn: $paradeEnabled
-                    )
+                VStack(spacing: 11) {
+                    pageContent
                 }
-                HStack(spacing: 9) {
-                    monitorOption("峰值", symbol: "scope", isOn: $peakingEnabled)
-                    monitorOption("假彩色", symbol: "circle.grid.3x3.fill", isOn: $falseColorEnabled)
-                }
-                HStack(spacing: 9) {
-                    monitorOption("斑马纹", symbol: "line.3.horizontal", isOn: $zebraEnabled)
-                    monitorOption("裁剪", symbol: "waveform.path", isOn: $cropEnabled)
-                }
-                peakingColorRow
-            } else {
-                Menu {
-                    Button("关闭") {
-                        selectedAspectRatio = "关闭"
-                        aspectGuidesEnabled = false
-                    }
-                    Button("正方形") {
-                        selectedAspectRatio = "正方形"
-                        aspectGuidesEnabled = true
-                    }
-                    Button("4:3") {
-                        selectedAspectRatio = "4:3"
-                        aspectGuidesEnabled = true
-                    }
-                    Button("16:9") {
-                        selectedAspectRatio = "16:9"
-                        aspectGuidesEnabled = true
-                    }
-                    Button("2.35:1") {
-                        selectedAspectRatio = "2.35:1"
-                        aspectGuidesEnabled = true
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "viewfinder")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(aspectGuidesEnabled ? .black : .white.opacity(0.76))
-                            .frame(width: 36, height: 36)
-                            .background(aspectGuidesEnabled ? Color.yellow : Color.white.opacity(0.075), in: Circle())
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("宽高比参考线")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.9))
-                            Text(selectedAspectRatio == "关闭" ? "关闭" : selectedAspectRatio)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.52))
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.48))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 58)
-                    .background(.white.opacity(0.055), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                monitorOption(
-                    "网格叠层",
-                    symbol: "grid",
-                    isOn: $gridEnabled
-                )
-                monitorOption(
-                    "水平仪",
-                    symbol: "level",
-                    isOn: $levelEnabled
-                )
-                monitorOption(
-                    "竖屏音频表",
-                    symbol: "waveform",
-                    isOn: $portraitAudioMeterEnabled
-                )
-            }
-
-            }
             }
 
             HStack(spacing: 7) {
@@ -172,6 +87,97 @@ struct LandscapeMonitorPanel: View {
                 }
         )
         .preferredColorScheme(.dark)
+    }
+
+    /// Page 0: scope/peaking options. Page 1: guides + level.
+    /// Extracted from `body` for the type checker.
+    @ViewBuilder
+    private var pageContent: some View {
+        if page == 0 {
+            HStack(spacing: 9) {
+                monitorOption(
+                    "直方图",
+                    symbol: "chart.bar.xaxis",
+                    isOn: $waveformEnabled
+                )
+                monitorOption(
+                    "列示图",
+                    symbol: "waveform.path.ecg",
+                    isOn: $paradeEnabled
+                )
+            }
+            HStack(spacing: 9) {
+                monitorOption("峰值", symbol: "scope", isOn: $peakingEnabled)
+                monitorOption("假彩色", symbol: "circle.grid.3x3.fill", isOn: $falseColorEnabled)
+            }
+            HStack(spacing: 9) {
+                monitorOption("斑马纹", symbol: "line.3.horizontal", isOn: $zebraEnabled)
+                monitorOption("裁剪", symbol: "waveform.path", isOn: $cropEnabled)
+            }
+            peakingColorRow
+        } else {
+            Menu {
+                Button("关闭") {
+                    selectedAspectRatio = "关闭"
+                    aspectGuidesEnabled = false
+                }
+                Button("正方形") {
+                    selectedAspectRatio = "正方形"
+                    aspectGuidesEnabled = true
+                }
+                Button("4:3") {
+                    selectedAspectRatio = "4:3"
+                    aspectGuidesEnabled = true
+                }
+                Button("16:9") {
+                    selectedAspectRatio = "16:9"
+                    aspectGuidesEnabled = true
+                }
+                Button("2.35:1") {
+                    selectedAspectRatio = "2.35:1"
+                    aspectGuidesEnabled = true
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "viewfinder")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(aspectGuidesEnabled ? .black : .white.opacity(0.76))
+                        .frame(width: 36, height: 36)
+                        .background(aspectGuidesEnabled ? Color.yellow : Color.white.opacity(0.075), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("宽高比参考线")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                        Text(selectedAspectRatio == "关闭" ? "关闭" : selectedAspectRatio)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.52))
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 58)
+                .background(.white.opacity(0.055), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            monitorOption(
+                "网格叠层",
+                symbol: "grid",
+                isOn: $gridEnabled
+            )
+            monitorOption(
+                "水平仪",
+                symbol: "level",
+                isOn: $levelEnabled
+            )
+            monitorOption(
+                "竖屏音频表",
+                symbol: "waveform",
+                isOn: $portraitAudioMeterEnabled
+            )
+        }
     }
 
     /// Peak outline color picker: 荧光绿 / 红 / 黄 / 白.

@@ -227,19 +227,24 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         let peakingColor = self.peakingColor
         lock.unlock()
 
+        let kernelArguments: [Any] = [
+            scaled,
+            Float(tools.contains(.peaking) ? 1 : 0),
+            Float(tools.contains(.zebra) ? 1 : 0),
+            Float(tools.contains(.falseColor) ? 1 : 0),
+            zebraPhase,
+            peakingThreshold,
+            zebraThreshold,
+            CIVector(
+                x: CGFloat(peakingColor.red),
+                y: CGFloat(peakingColor.green),
+                z: CGFloat(peakingColor.blue)
+            )
+        ]
         guard let output = kernel.apply(
             extent: scaled.extent,
             roiCallback: { _, rect in rect.insetBy(dx: -4, dy: -4) },
-            arguments: [
-                scaled,
-                Float(tools.contains(.peaking) ? 1 : 0),
-                Float(tools.contains(.zebra) ? 1 : 0),
-                Float(tools.contains(.falseColor) ? 1 : 0),
-                zebraPhase,
-                peakingThreshold,
-                zebraThreshold,
-                CIVector(x: CGFloat(peakingColor.red), y: CGFloat(peakingColor.green), z: CGFloat(peakingColor.blue))
-            ]
+            arguments: kernelArguments
         ) else { return }
 
         guard let cgImage = context.createCGImage(

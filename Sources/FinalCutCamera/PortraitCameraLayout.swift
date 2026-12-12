@@ -124,36 +124,7 @@ struct PortraitCameraLayout: View {
                             + PortraitPreviewGeometry.pillsHeight / 2
                     )
 
-                if infoCardMinimized {
-                    MinimizedOverlayPill(
-                        title: "iPhone · \(batteryPercent.map { "\($0)%" } ?? "—")",
-                        symbol: "iphone"
-                    ) {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                            infoCardMinimized = false
-                        }
-                    }
-                    .position(x: previewRect.minX + 12 + 62, y: previewRect.minY + 12 + 15)
-                } else {
-                    infoCard
-                        .frame(width: min(212, previewRect.width * 0.58), height: 96)
-                        .position(
-                            x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
-                            y: previewRect.minY + 12 + 48
-                        )
-                        .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
-                }
-
-                // Optional stereo audio meter under the info card,
-                // toggled in settings Tools / monitor panel.
-                if camera.portraitAudioMeterEnabled {
-                    portraitAudioMeter
-                        .frame(width: min(212, previewRect.width * 0.58), height: 42)
-                        .position(
-                            x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
-                            y: previewRect.minY + 12 + (infoCardMinimized ? 38 : 104) + 21
-                        )
-                }
+                infoCardArea(previewRect: previewRect)
 
                 if camera.isRecording {
                     recordingTimeCapsule
@@ -307,6 +278,43 @@ struct PortraitCameraLayout: View {
         }
         .onChange(of: camera.isRecording) { _, _ in
             refreshFreeSpace()
+        }
+    }
+
+    /// Info card (or its minimized pill) plus the optional stereo
+    /// audio meter under it. Extracted from `body` to keep the main
+    /// ZStack expression within the type checker's budget.
+    @ViewBuilder
+    private func infoCardArea(previewRect: CGRect) -> some View {
+        if infoCardMinimized {
+            MinimizedOverlayPill(
+                title: "iPhone · \(batteryPercent.map { "\($0)%" } ?? "—")",
+                symbol: "iphone"
+            ) {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    infoCardMinimized = false
+                }
+            }
+            .position(x: previewRect.minX + 12 + 62, y: previewRect.minY + 12 + 15)
+        } else {
+            infoCard
+                .frame(width: min(212, previewRect.width * 0.58), height: 96)
+                .position(
+                    x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
+                    y: previewRect.minY + 12 + 48
+                )
+                .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
+        }
+
+        // Optional stereo audio meter under the info card,
+        // toggled in settings Tools / monitor panel.
+        if camera.portraitAudioMeterEnabled {
+            portraitAudioMeter
+                .frame(width: min(212, previewRect.width * 0.58), height: 42)
+                .position(
+                    x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
+                    y: previewRect.minY + 12 + (infoCardMinimized ? 38 : 104) + 21
+                )
         }
     }
 
@@ -1158,94 +1166,106 @@ struct PortraitSettingsView: View {
             }
             .padding(.vertical, 6)
 
-            SettingsRow(title: "峰值颜色") {
-                HStack(spacing: 12) {
-                    ForEach(CameraPeakingColor.allCases) { color in
-                        Button {
-                            camera.setPeakingColor(color)
-                        } label: {
-                            Circle()
-                                .fill(color.swiftUIColor)
-                                .frame(width: 26, height: 26)
-                                .overlay {
-                                    Circle()
-                                        .stroke(
-                                            camera.peakingColor == color
-                                                ? Color.white
-                                                : Color.white.opacity(0.25),
-                                            lineWidth: camera.peakingColor == color ? 2.5 : 1
-                                        )
-                                }
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("峰值颜色\(color.title)")
-                        .accessibilityAddTraits(camera.peakingColor == color ? .isSelected : [])
-                    }
-                }
-            }
+            peakingColorSettingsRow
 
-            SettingsRowDivider()
-            SettingsRow(title: "过曝指示（斑马纹）") {
-                Toggle("", isOn: toolBinding(.zebra))
-                    .labelsHidden()
-                    .tint(.yellow)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("斑马阈值")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
-                    Spacer()
-                    Text("\(Int((camera.zebraThreshold * 100).rounded())) IRE")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.62))
-                }
-                Slider(
-                    value: Binding(
-                        get: { camera.zebraThreshold },
-                        set: { camera.setZebraThreshold($0) }
-                    ),
-                    in: 0.70...1.0
-                )
-                .tint(.yellow)
-            }
-            .padding(.vertical, 6)
-
-            SettingsRowDivider()
-            SettingsRow(title: "假彩色") {
-                Toggle("", isOn: toolBinding(.falseColor))
-                    .labelsHidden()
-                    .tint(.yellow)
-            }
-            SettingsRowDivider()
-            SettingsRow(title: "直方图") {
-                Toggle("", isOn: toolBinding(.histogram))
-                    .labelsHidden()
-                    .tint(.yellow)
-            }
-            SettingsRowDivider()
-            SettingsRow(title: "列示图") {
-                Toggle("", isOn: toolBinding(.parade))
-                    .labelsHidden()
-                    .tint(.yellow)
-            }
-            SettingsRowDivider()
-            SettingsRow(title: "竖屏音频表") {
-                Toggle("", isOn: Binding(
-                    get: { camera.portraitAudioMeterEnabled },
-                    set: { camera.setPortraitAudioMeterEnabled($0) }
-                ))
-                .labelsHidden()
-                .tint(.yellow)
-            }
+            exposureToolsLowerRows
         }
 
         Text("双指轻点取景画面可临时隐藏全部监视叠层，再次双指轻点恢复，开关状态保持不变。上滑信息卡、直方图或列示图可将其最小化，轻点小胶囊展开。")
             .font(.system(size: 12))
             .foregroundStyle(.white.opacity(0.48))
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var peakingColorSettingsRow: some View {
+        SettingsRow(title: "峰值颜色") {
+            HStack(spacing: 12) {
+                ForEach(CameraPeakingColor.allCases) { color in
+                    Button {
+                        camera.setPeakingColor(color)
+                    } label: {
+                        Circle()
+                            .fill(color.swiftUIColor)
+                            .frame(width: 26, height: 26)
+                            .overlay {
+                                Circle()
+                                    .stroke(
+                                        camera.peakingColor == color
+                                            ? Color.white
+                                            : Color.white.opacity(0.25),
+                                        lineWidth: camera.peakingColor == color ? 2.5 : 1
+                                    )
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("峰值颜色\(color.title)")
+                    .accessibilityAddTraits(camera.peakingColor == color ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    /// Zebra / false color / scopes / portrait meter rows of the
+    /// 曝光与对焦 card. Extracted so the card's ViewBuilder stays
+    /// within the type checker's budget.
+    @ViewBuilder
+    private var exposureToolsLowerRows: some View {
+        SettingsRowDivider()
+        SettingsRow(title: "过曝指示（斑马纹）") {
+            Toggle("", isOn: toolBinding(.zebra))
+                .labelsHidden()
+                .tint(.yellow)
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("斑马阈值")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                Spacer()
+                Text("\(Int((camera.zebraThreshold * 100).rounded())) IRE")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.62))
+            }
+            Slider(
+                value: Binding(
+                    get: { camera.zebraThreshold },
+                    set: { camera.setZebraThreshold($0) }
+                ),
+                in: 0.70...1.0
+            )
+            .tint(.yellow)
+        }
+        .padding(.vertical, 6)
+
+        SettingsRowDivider()
+        SettingsRow(title: "假彩色") {
+            Toggle("", isOn: toolBinding(.falseColor))
+                .labelsHidden()
+                .tint(.yellow)
+        }
+        SettingsRowDivider()
+        SettingsRow(title: "直方图") {
+            Toggle("", isOn: toolBinding(.histogram))
+                .labelsHidden()
+                .tint(.yellow)
+        }
+        SettingsRowDivider()
+        SettingsRow(title: "列示图") {
+            Toggle("", isOn: toolBinding(.parade))
+                .labelsHidden()
+                .tint(.yellow)
+        }
+        SettingsRowDivider()
+        SettingsRow(title: "竖屏音频表") {
+            Toggle("", isOn: Binding(
+                get: { camera.portraitAudioMeterEnabled },
+                set: { camera.setPortraitAudioMeterEnabled($0) }
+            ))
+            .labelsHidden()
+            .tint(.yellow)
+        }
     }
 
     // MARK: - 音频
