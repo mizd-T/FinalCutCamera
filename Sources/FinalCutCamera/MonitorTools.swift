@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import Metal
+import QuartzCore
 import SwiftUI
 
 /// Monitor assists that need live frame analysis. Grid / level / crop /
@@ -176,14 +177,17 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         if histogramBuffer.count != byteCount {
             histogramBuffer = [UInt8](repeating: 0, count: byteCount)
         }
-        context.render(
-            scaled,
-            toBitmap: &histogramBuffer,
-            rowBytes: targetWidth * 4,
-            bounds: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
-            format: .RGBA8,
-            colorSpace: CGColorSpaceCreateDeviceRGB()
-        )
+        histogramBuffer.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return }
+            context.render(
+                scaled,
+                toBitmap: baseAddress,
+                rowBytes: targetWidth * 4,
+                bounds: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
+                format: .RGBA8,
+                colorSpace: CGColorSpaceCreateDeviceRGB()
+            )
+        }
 
         let binCount = 64
         var red = [Float](repeating: 0, count: binCount)
@@ -310,7 +314,7 @@ struct HistogramView: View {
                 height: max(size.height - 12, 1)
             )
 
-            for fraction in [0.25, 0.5, 0.75] {
+            for fraction in [CGFloat(0.25), 0.5, 0.75] {
                 var line = Path()
                 line.move(to: CGPoint(x: plot.minX + plot.width * fraction, y: plot.minY))
                 line.addLine(to: CGPoint(x: plot.minX + plot.width * fraction, y: plot.maxY))
