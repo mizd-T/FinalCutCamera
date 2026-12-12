@@ -1,0 +1,361 @@
+import AVFoundation
+import CoreImage
+import Metal
+import SwiftUI
+
+/// Monitor assists that need live frame analysis. Grid / level / crop /
+/// aspect guides are pure SwiftUI overlays and do not live here.
+struct MonitorTools: OptionSet {
+    let rawValue: Int
+
+    static let peaking = MonitorTools(rawValue: 1 << 0)
+    static let zebra = MonitorTools(rawValue: 1 << 1)
+    static let falseColor = MonitorTools(rawValue: 1 << 2)
+    static let histogram = MonitorTools(rawValue: 1 << 3)
+
+    /// Tools that draw into the full-frame overlay image.
+    var needsOverlayImage: Bool {
+        !intersection([.peaking, .zebra, .falseColor]).isEmpty
+    }
+}
+
+/// Normalized histogram bins (0...1), computed from downscaled frames.
+struct HistogramData {
+    var red: [Float]
+    var green: [Float]
+    var blue: [Float]
+    var luma: [Float]
+}
+
+/// Holds the latest processed overlay / histogram for SwiftUI.
+///
+/// Kept separate from `CameraSession` so the ~20 fps overlay updates only
+/// invalidate the small overlay views, not the whole camera layout.
+final class MonitorOverlayModel: ObservableObject {
+    @Published var overlayImage: CGImage?
+    @Published var histogram: HistogramData?
+}
+
+/// Receives frames from `AVCaptureVideoDataOutput` and renders the monitor
+/// overlay (focus peaking / zebra / false color) plus histogram data.
+///
+/// Performance safeguards for older phones (iPhone 12 mini class):
+/// - The data output connection is disabled entirely while no tool is on,
+///   so this delegate is never called in normal shooting.
+/// - Frames are downscaled to at most 720 px on the long edge before any
+///   processing, and processing is throttled to ~20 fps (histogram ~10 fps).
+/// - One CIKernel pass computes peaking + zebra + false color together.
+/// - `alwaysDiscardsLateVideoFrames` is set on the output, so a slow frame
+///   drops the next one instead of building up latency.
+final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private let model: MonitorOverlayModel
+    private let context: CIContext
+    private let kernel: CIKernel?
+
+    private let lock = NSLock()
+    private var tools: MonitorTools = []
+
+    // Video-queue confined state.
+    private var lastOverlayTime: TimeInterval = 0
+    private var lastHistogramTime: TimeInterval = 0
+    private var zebraPhase: Float = 0
+    private var histogramBuffer: [UInt8] = []
+
+    init(model: MonitorOverlayModel) {
+        self.model = model
+        if let device = MTLCreateSystemDefaultDevice() {
+            context = CIContext(mtlDevice: device, options: [
+                .cacheIntermediates: false,
+                .workingColorSpace: CGColorSpaceCreateDeviceRGB()
+            ])
+        } else {
+            context = CIContext(options: [.cacheIntermediates: false])
+        }
+        kernel = CIKernel(source: Self.kernelSource)
+        super.init()
+    }
+
+    func setTools(_ tools: MonitorTools) {
+        lock.lock()
+        self.tools = tools
+        lock.unlock()
+
+        if tools.isEmpty {
+            DispatchQueue.main.async { [model] in
+                model.overlayImage = nil
+                model.histogram = nil
+            }
+        } else if !tools.needsOverlayImage {
+            DispatchQueue.main.async { [model] in
+                model.overlayImage = nil
+            }
+        }
+    }
+
+    private func currentTools() -> MonitorTools {
+        lock.lock()
+        defer { lock.unlock() }
+        return tools
+    }
+
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        let tools = currentTools()
+        guard !tools.isEmpty,
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        let now = CACurrentMediaTime()
+        let wantsOverlay = tools.needsOverlayImage && now - lastOverlayTime >= 1.0 / 20.0
+        let wantsHistogram = tools.contains(.histogram) && now - lastHistogramTime >= 1.0 / 10.0
+        guard wantsOverlay || wantsHistogram else { return }
+
+        let frame = CIImage(cvPixelBuffer: pixelBuffer)
+        let extent = frame.extent
+        guard extent.width > 0, extent.height > 0 else { return }
+
+        if wantsOverlay {
+            lastOverlayTime = now
+            zebraPhase += 0.04
+            renderOverlay(frame: frame, extent: extent, tools: tools)
+        }
+        if wantsHistogram {
+            lastHistogramTime = now
+            computeHistogram(frame: frame, extent: extent)
+        }
+    }
+
+    private func renderOverlay(frame: CIImage, extent: CGRect, tools: MonitorTools) {
+        guard let kernel else { return }
+
+        // Downscale before the kernel: peaking/zebra read fine at 720 px and
+        // the GPU cost stays small even when recording 4K.
+        let longEdge = max(extent.width, extent.height)
+        let scale = longEdge > 720 ? 720 / longEdge : 1
+        let scaled = scale < 1
+            ? frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            : frame
+
+        guard let output = kernel.apply(
+            extent: scaled.extent,
+            roiCallback: { _, rect in rect.insetBy(dx: -4, dy: -4) },
+            arguments: [
+                scaled,
+                Float(tools.contains(.peaking) ? 1 : 0),
+                Float(tools.contains(.zebra) ? 1 : 0),
+                Float(tools.contains(.falseColor) ? 1 : 0),
+                zebraPhase
+            ]
+        ) else { return }
+
+        guard let cgImage = context.createCGImage(
+            output,
+            from: output.extent,
+            format: .RGBA8,
+            colorSpace: CGColorSpaceCreateDeviceRGB()
+        ) else { return }
+
+        DispatchQueue.main.async { [model] in
+            // The user may have switched everything off while this frame was
+            // being processed; don't resurrect a stale overlay.
+            if self.currentTools().needsOverlayImage {
+                model.overlayImage = cgImage
+            }
+        }
+    }
+
+    private func computeHistogram(frame: CIImage, extent: CGRect) {
+        let targetWidth = 160
+        let scale = CGFloat(targetWidth) / extent.width
+        let targetHeight = max(1, Int((extent.height * scale).rounded()))
+        let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+
+        let byteCount = targetWidth * targetHeight * 4
+        if histogramBuffer.count != byteCount {
+            histogramBuffer = [UInt8](repeating: 0, count: byteCount)
+        }
+        context.render(
+            scaled,
+            toBitmap: &histogramBuffer,
+            rowBytes: targetWidth * 4,
+            bounds: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
+            format: .RGBA8,
+            colorSpace: CGColorSpaceCreateDeviceRGB()
+        )
+
+        let binCount = 64
+        var red = [Float](repeating: 0, count: binCount)
+        var green = [Float](repeating: 0, count: binCount)
+        var blue = [Float](repeating: 0, count: binCount)
+        var luma = [Float](repeating: 0, count: binCount)
+
+        var index = 0
+        while index + 3 < histogramBuffer.count {
+            let r = histogramBuffer[index]
+            let g = histogramBuffer[index + 1]
+            let b = histogramBuffer[index + 2]
+            red[Int(r) * binCount / 256] += 1
+            green[Int(g) * binCount / 256] += 1
+            blue[Int(b) * binCount / 256] += 1
+            let y = (Int(r) * 54 + Int(g) * 182 + Int(b) * 19) / 255
+            luma[min(y * binCount / 256, binCount - 1)] += 1
+            index += 4
+        }
+
+        func normalized(_ bins: [Float]) -> [Float] {
+            // Ignore the extreme bins when scaling so a large clipped area
+            // does not flatten the rest of the graph.
+            let peak = bins.dropFirst().dropLast().max() ?? 1
+            guard peak > 0 else { return bins }
+            return bins.map { min($0 / peak, 1) }
+        }
+
+        let data = HistogramData(
+            red: normalized(red),
+            green: normalized(green),
+            blue: normalized(blue),
+            luma: normalized(luma)
+        )
+        DispatchQueue.main.async { [model] in
+            if self.currentTools().contains(.histogram) {
+                model.histogram = data
+            }
+        }
+    }
+
+    // One kernel pass for peaking + zebra + false color. Output is
+    // transparent where nothing is drawn, so it composites over the live
+    // preview; false color paints an opaque replacement image.
+    private static let kernelSource = """
+    float monitorLuma(vec3 c) {
+        return dot(c, vec3(0.2126, 0.7152, 0.0722));
+    }
+
+    vec3 falseColorPalette(float l) {
+        vec3 c = vec3(0.0, 0.0, 0.0);
+        c = mix(c, vec3(0.35, 0.0, 0.55), smoothstep(0.02, 0.12, l));
+        c = mix(c, vec3(0.0, 0.15, 0.85), smoothstep(0.12, 0.28, l));
+        c = mix(c, vec3(0.0, 0.75, 0.85), smoothstep(0.28, 0.42, l));
+        c = mix(c, vec3(0.10, 0.80, 0.25), smoothstep(0.42, 0.55, l));
+        c = mix(c, vec3(0.95, 0.85, 0.10), smoothstep(0.55, 0.70, l));
+        c = mix(c, vec3(0.98, 0.45, 0.05), smoothstep(0.70, 0.85, l));
+        c = mix(c, vec3(0.90, 0.05, 0.10), smoothstep(0.85, 0.95, l));
+        c = mix(c, vec3(1.0, 0.75, 0.85), smoothstep(0.95, 0.99, l));
+        c = mix(c, vec3(1.0, 1.0, 1.0), smoothstep(0.99, 1.0, l));
+        return c;
+    }
+
+    kernel vec4 monitorTools(sampler src, float peaking, float zebra, float falseColor, float phase) {
+        vec2 coord = samplerCoord(src);
+        vec4 color = sample(src, coord);
+        float luma = monitorLuma(color.rgb);
+        vec4 result = vec4(0.0, 0.0, 0.0, 0.0);
+
+        if (falseColor > 0.5) {
+            result = vec4(falseColorPalette(luma), 1.0);
+        }
+
+        if (zebra > 0.5 && luma > 0.95) {
+            float stripe = step(0.5, fract((destCoord().x + destCoord().y) / 16.0 + phase));
+            result = vec4(vec3(stripe), 1.0);
+        }
+
+        if (peaking > 0.5) {
+            float edge = 0.0;
+            edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(2.0, 0.0)).rgb)));
+            edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(-2.0, 0.0)).rgb)));
+            edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, 2.0)).rgb)));
+            edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, -2.0)).rgb)));
+            if (edge > 0.09) {
+                result = vec4(1.0, 0.12, 0.18, 1.0);
+            }
+        }
+
+        return result;
+    }
+    """
+}
+
+/// Full-frame monitor overlay (peaking / zebra / false color), drawn above
+/// the preview layer. Crops exactly like the preview's resizeAspectFill.
+struct MonitorOverlayView: View {
+    @ObservedObject var model: MonitorOverlayModel
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let image = model.overlayImage {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Small live RGB + luma histogram, styled like the other monitor cards.
+struct HistogramView: View {
+    @ObservedObject var model: MonitorOverlayModel
+
+    var body: some View {
+        Canvas { context, size in
+            let plot = CGRect(
+                x: 6,
+                y: 6,
+                width: max(size.width - 12, 1),
+                height: max(size.height - 12, 1)
+            )
+
+            for fraction in [0.25, 0.5, 0.75] {
+                var line = Path()
+                line.move(to: CGPoint(x: plot.minX + plot.width * fraction, y: plot.minY))
+                line.addLine(to: CGPoint(x: plot.minX + plot.width * fraction, y: plot.maxY))
+                context.stroke(line, with: .color(.white.opacity(0.14)), lineWidth: 0.7)
+            }
+            var middle = Path()
+            middle.move(to: CGPoint(x: plot.minX, y: plot.midY))
+            middle.addLine(to: CGPoint(x: plot.maxX, y: plot.midY))
+            context.stroke(middle, with: .color(.white.opacity(0.10)), lineWidth: 0.7)
+
+            guard let data = model.histogram else { return }
+
+            func fillPath(_ bins: [Float]) -> Path {
+                var path = Path()
+                guard bins.count > 1 else { return path }
+                path.move(to: CGPoint(x: plot.minX, y: plot.maxY))
+                for (index, value) in bins.enumerated() {
+                    let x = plot.minX + plot.width * CGFloat(index) / CGFloat(bins.count - 1)
+                    let y = plot.maxY - plot.height * CGFloat(value)
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
+                path.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+                path.closeSubpath()
+                return path
+            }
+
+            context.fill(fillPath(data.red), with: .color(.red.opacity(0.45)))
+            context.fill(fillPath(data.green), with: .color(.green.opacity(0.40)))
+            context.fill(fillPath(data.blue), with: .color(.blue.opacity(0.45)))
+            context.stroke(fillPath(data.luma), with: .color(.white.opacity(0.85)), lineWidth: 1.2)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(.black.opacity(0.47))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(.white.opacity(0.10), lineWidth: 1)
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("直方图")
+    }
+}

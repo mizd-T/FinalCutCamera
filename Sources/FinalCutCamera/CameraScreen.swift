@@ -42,7 +42,11 @@ struct CameraScreen: View {
                     // Keep exactly one preview UIView alive across orientation
                     // changes. Only its frame changes; the capture session and
                     // AVCaptureVideoPreviewLayer are not recreated.
-                    CameraPreview(session: camera.session, onFocus: camera.focus(at:))
+                    CameraPreview(
+                        session: camera.session,
+                        onFocus: camera.focus(at:),
+                        onRotationAngleChange: { camera.setMonitorRotationAngle($0) }
+                    )
                         .frame(
                             width: isLandscape ? landscapePreviewWidth : geometry.size.width,
                             height: isLandscape ? landscapePreviewHeight : geometry.size.height
@@ -82,6 +86,25 @@ struct CameraScreen: View {
                                 }
                         )
                         .zIndex(0)
+
+                    // Portrait has no monitor panel yet (stage 2), but tools
+                    // switched on in landscape keep working after rotation.
+                    // Landscape draws these inside its viewfinder instead.
+                    if !isLandscape && camera.monitorTools.needsOverlayImage {
+                        MonitorOverlayView(model: camera.monitorModel)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                            .zIndex(1)
+                    }
+
+                    if !isLandscape && camera.monitorTools.contains(.histogram) {
+                        HistogramView(model: camera.monitorModel)
+                            .frame(width: 152, height: 86)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .padding(.leading, 16)
+                            .padding(.bottom, 132)
+                            .zIndex(1)
+                    }
 
                     if isLandscape {
                         LandscapeCameraLayout(camera: camera) {

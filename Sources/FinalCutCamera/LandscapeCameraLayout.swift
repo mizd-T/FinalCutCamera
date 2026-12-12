@@ -13,10 +13,6 @@ struct LandscapeCameraLayout: View {
     @State private var activePanel: LandscapePanelKind?
     @State private var selectedControl: CameraControlSection = .focus
     @State private var monitorPage = 0
-    @State private var waveformEnabled = false
-    @State private var peakingEnabled = false
-    @State private var falseColorEnabled = false
-    @State private var zebraEnabled = false
     @State private var cropEnabled = false
     @State private var aspectGuidesEnabled = false
     @State private var gridEnabled = false
@@ -68,11 +64,25 @@ struct LandscapeCameraLayout: View {
             let controlsPanelHeight = min(285, previewHeight * 0.59)
 
             ZStack {
+                // Frame-processed monitor overlay (peaking / zebra / false
+                // color) sits directly above the preview, below the guides.
+                if camera.monitorTools.needsOverlayImage {
+                    MonitorOverlayView(model: camera.monitorModel)
+                }
+
                 focusGuide
                     .allowsHitTesting(false)
 
                 monitorOverlays
                     .allowsHitTesting(false)
+
+                if camera.monitorTools.contains(.histogram) {
+                    HistogramView(model: camera.monitorModel)
+                        .frame(width: 152, height: 86)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(12)
+                        .allowsHitTesting(false)
+                }
 
                 if camera.isRecording {
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -139,10 +149,10 @@ struct LandscapeCameraLayout: View {
                 if activePanel == .monitor {
                     LandscapeMonitorPanel(
                         page: $monitorPage,
-                        waveformEnabled: $waveformEnabled,
-                        peakingEnabled: $peakingEnabled,
-                        falseColorEnabled: $falseColorEnabled,
-                        zebraEnabled: $zebraEnabled,
+                        waveformEnabled: toolBinding(.histogram),
+                        peakingEnabled: toolBinding(.peaking),
+                        falseColorEnabled: toolBinding(.falseColor),
+                        zebraEnabled: toolBinding(.zebra),
                         cropEnabled: $cropEnabled,
                         aspectGuidesEnabled: $aspectGuidesEnabled,
                         gridEnabled: $gridEnabled,
@@ -547,6 +557,15 @@ struct LandscapeCameraLayout: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// Frame-processed monitor tools live on the session so they survive
+    /// rotation and drive the capture pipeline; the panel still binds Bool.
+    private func toolBinding(_ tool: MonitorTools) -> Binding<Bool> {
+        Binding(
+            get: { camera.monitorTools.contains(tool) },
+            set: { camera.setMonitorTool(tool, enabled: $0) }
+        )
     }
 
     private func togglePanel(_ panel: LandscapePanelKind) {

@@ -5,23 +5,27 @@ import UIKit
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let onFocus: (CGPoint) -> Void
+    var onRotationAngleChange: ((CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.previewLayer.videoGravity = .resizeAspectFill
         view.configure(with: session)
         view.onFocus = onFocus
+        view.onRotationAngleChange = onRotationAngleChange
         return view
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
         uiView.configure(with: session)
         uiView.onFocus = onFocus
+        uiView.onRotationAngleChange = onRotationAngleChange
     }
 }
 
 final class PreviewView: UIView {
     var onFocus: ((CGPoint) -> Void)?
+    var onRotationAngleChange: ((CGFloat) -> Void)?
 
     private var observedSession: AVCaptureSession?
     private var sessionStartObserver: NSObjectProtocol?
@@ -134,6 +138,9 @@ final class PreviewView: UIView {
     }
 
     private func applyPreviewRotation(_ angle: CGFloat) {
+        // Report the angle even if the preview connection rejects it, so the
+        // monitor data output can still align its buffers with the preview.
+        onRotationAngleChange?(angle)
         guard let connection = previewLayer.connection,
               connection.isVideoRotationAngleSupported(angle) else { return }
         connection.videoRotationAngle = angle

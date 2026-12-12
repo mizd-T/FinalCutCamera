@@ -84,9 +84,21 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var selectedFormatID: Int = 0
     @Published private(set) var lensOptions: [CameraLensOption] = []
     @Published private(set) var selectedLensID = "wide"
+    @Published private(set) var monitorTools: MonitorTools = []
+
+    /// Latest monitor overlay / histogram. Separate observable so frame-rate
+    /// updates do not invalidate the whole camera layout.
+    let monitorModel = MonitorOverlayModel()
 
     private let sessionQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.session", qos: .userInitiated)
+    private let videoDataQueue = DispatchQueue(label: "com.mizdt.FinalCutCamera.monitor", qos: .userInitiated)
     private let movieOutput = AVCaptureMovieFileOutput()
+    private let videoDataOutput = AVCaptureVideoDataOutput()
+    private lazy var monitorProcessor = MonitorFrameProcessor(model: monitorModel)
+    private var monitorOutputAdded = false
+    private var monitorRotationAngle: CGFloat = 90
+    /// Session-queue confined mirror of `!monitorTools.isEmpty`.
+    private var monitorEnabled = false
     private var audioMeterTimer: DispatchSourceTimer?
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
@@ -139,6 +151,9 @@ final class CameraSession: NSObject, ObservableObject {
                 }
             }
         )
+        // Create the monitor processor now, on one thread, rather than
+        // lazily from whichever queue touches it first.
+        _ = monitorProcessor
     }
 
     deinit {
@@ -230,6 +245,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
             self.session.commitConfiguration()
+            self.updateMonitorConnection()
             self.applyDefaultFrameRate(to: device)
             if nextPosition == .back {
                 self.refreshRearLensOptions(activeDevice: device)
@@ -277,6 +293,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
             self.session.commitConfiguration()
+            self.updateMonitorConnection()
             self.applyDefaultFrameRate(to: device)
             self.publishDeviceSnapshot(device)
             DispatchQueue.main.async {
@@ -652,6 +669,64 @@ final class CameraSession: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Monitor tools
+
+    func setMonitorTool(_ tool: MonitorTools, enabled: Bool) {
+        var tools = monitorTools
+        if enabled {
+            tools.insert(tool)
+        } else {
+            tools.remove(tool)
+        }
+        guard tools != monitorTools else { return }
+        monitorTools = tools
+        monitorProcessor.setTools(tools)
+
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.monitorEnabled = !tools.isEmpty
+            // Toggled before the session finished configuring: keep the
+            // selection; configureAndStart applies it once outputs exist.
+            guard self.isConfigured else { return }
+            self.updateMonitorConnection()
+            if !tools.isEmpty && !self.monitorOutputAdded {
+                self.monitorEnabled = false
+                self.publishStatus("当前拍摄格式不支持监视工具，已保持关闭。")
+                DispatchQueue.main.async { self.monitorTools = [] }
+                self.monitorProcessor.setTools([])
+            }
+        }
+    }
+
+    /// The preview layer reports its horizon-level rotation angle; mirror it
+    /// on the data output so processed frames line up with the preview in
+    /// portrait and both landscape directions.
+    func setMonitorRotationAngle(_ angle: CGFloat) {
+        sessionQueue.async { [weak self] in
+            guard let self, abs(self.monitorRotationAngle - angle) > 0.5 else { return }
+            self.monitorRotationAngle = angle
+            self.updateMonitorConnection()
+        }
+    }
+
+    /// Session-queue only. Enables/disables frame delivery and keeps the
+    /// connection rotation/mirroring matched to the preview.
+    private func updateMonitorConnection() {
+        guard monitorOutputAdded,
+              let connection = videoDataOutput.connection(with: .video) else { return }
+
+        if connection.isVideoRotationAngleSupported(monitorRotationAngle) {
+            connection.videoRotationAngle = monitorRotationAngle
+        }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            // The preview layer mirrors the front camera; match it so the
+            // overlay does not appear flipped in selfie view.
+            connection.isVideoMirrored = activePosition == .front
+        }
+        connection.isEnabled = monitorEnabled
+    }
+
     func startRecording() async {
         let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         let microphoneGranted: Bool
@@ -735,6 +810,28 @@ final class CameraSession: NSObject, ObservableObject {
                 return
             }
             self.session.addOutput(self.movieOutput)
+
+            // Monitor tools (peaking / zebra / false color / histogram) read
+            // frames from a data output that sits alongside the movie output.
+            // Its connection stays disabled until a tool is switched on, so
+            // normal shooting and recording pay nothing for it. If a format
+            // cannot support both outputs, monitor tools simply stay off.
+            self.videoDataOutput.videoSettings = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ]
+            self.videoDataOutput.alwaysDiscardsLateVideoFrames = true
+            self.videoDataOutput.setSampleBufferDelegate(
+                self.monitorProcessor,
+                queue: self.videoDataQueue
+            )
+            if self.session.canAddOutput(self.videoDataOutput) {
+                self.session.addOutput(self.videoDataOutput)
+                self.monitorOutputAdded = true
+                // Applies rotation/mirroring and enables frame delivery only
+                // if a monitor tool was already switched on.
+                self.updateMonitorConnection()
+            }
+
             self.session.commitConfiguration()
             self.applyDefaultFrameRate(to: device)
             self.isConfigured = true

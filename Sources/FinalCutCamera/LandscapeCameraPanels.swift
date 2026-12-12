@@ -32,7 +32,7 @@ struct LandscapeMonitorPanel: View {
 
             if page == 0 {
                 monitorOption(
-                    "直方图或波形图",
+                    "直方图",
                     symbol: "chart.bar.xaxis",
                     isOn: $waveformEnabled
                 )
