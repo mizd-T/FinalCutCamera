@@ -46,6 +46,13 @@ struct CameraScreen: View {
             let landscapePreviewWidth = landscapePreviewHeight * 16 / 9
             let landscapePreviewCenterX = fullSize.width / 2
                 + (leftRailWidth - rightRailWidth) / 2
+            // Portrait preview is an inset rounded card on black, per
+            // Apple's layout; geometry is shared with the portrait
+            // chrome so overlays and controls line up with the card.
+            let portraitPreviewRect = PortraitPreviewGeometry.previewRect(
+                fullSize: fullSize,
+                safeAreaInsets: insets
+            )
 
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -60,20 +67,29 @@ struct CameraScreen: View {
                         onRotationAngleChange: { camera.setMonitorRotationAngle($0) }
                     )
                         .frame(
-                            width: isLandscape ? landscapePreviewWidth : fullSize.width,
-                            height: isLandscape ? landscapePreviewHeight : fullSize.height
+                            width: isLandscape ? landscapePreviewWidth : portraitPreviewRect.width,
+                            height: isLandscape ? landscapePreviewHeight : portraitPreviewRect.height
                         )
                         .clipShape(
                             RoundedRectangle(
-                                cornerRadius: isLandscape ? 15 : 0,
+                                cornerRadius: isLandscape
+                                    ? 15
+                                    : PortraitPreviewGeometry.cornerRadius,
                                 style: .continuous
                             )
                         )
                         .position(
-                            x: isLandscape ? landscapePreviewCenterX : fullSize.width / 2,
-                            y: fullSize.height / 2
+                            x: isLandscape ? landscapePreviewCenterX : portraitPreviewRect.midX,
+                            y: isLandscape ? fullSize.height / 2 : portraitPreviewRect.midY
                         )
-                        .contentShape(Rectangle())
+                        .contentShape(
+                            RoundedRectangle(
+                                cornerRadius: isLandscape
+                                    ? 15
+                                    : PortraitPreviewGeometry.cornerRadius,
+                                style: .continuous
+                            )
+                        )
                         .gesture(
                             MagnificationGesture()
                                 .onChanged { scale in
@@ -99,13 +115,27 @@ struct CameraScreen: View {
                         )
                         .zIndex(0)
 
-                    // Monitor overlay image spans the full portrait preview.
+                    // Monitor overlay image matches the portrait preview
+                    // card exactly (same rect + corner clip), so peaking /
+                    // zebra / false color align with the preview content.
                     // Landscape draws it inside its viewfinder instead; the
                     // histogram is positioned by each layout.
                     if !isLandscape && camera.monitorTools.needsOverlayImage {
                         MonitorOverlayView(model: camera.monitorModel)
-                            .frame(width: fullSize.width, height: fullSize.height)
-                            .position(x: fullSize.width / 2, y: fullSize.height / 2)
+                            .frame(
+                                width: portraitPreviewRect.width,
+                                height: portraitPreviewRect.height
+                            )
+                            .clipShape(
+                                RoundedRectangle(
+                                    cornerRadius: PortraitPreviewGeometry.cornerRadius,
+                                    style: .continuous
+                                )
+                            )
+                            .position(
+                                x: portraitPreviewRect.midX,
+                                y: portraitPreviewRect.midY
+                            )
                             .zIndex(1)
                     }
 

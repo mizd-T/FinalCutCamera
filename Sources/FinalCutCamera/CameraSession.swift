@@ -202,6 +202,10 @@ final class CameraSession: NSObject, ObservableObject {
     private var currentCodec: CameraCodec = .hevc
     private var currentColorSpace: CameraColorSpace = .sdr
     private var currentStabilization: CameraStabilization = .standard
+    /// False until the user has a saved color-space preference. While
+    /// false, applyRecordingSettings defaults to HDR when the format
+    /// supports it (Apple's default), without persisting SDR first.
+    private var colorSpacePreferenceRestored = false
 
     private enum DefaultsKey {
         static let codec = "recording.codec"
@@ -231,6 +235,7 @@ final class CameraSession: NSObject, ObservableObject {
            let restored = CameraColorSpace(rawValue: raw) {
             currentColorSpace = restored
             colorSpace = restored
+            colorSpacePreferenceRestored = true
         }
         if let raw = defaults.string(forKey: DefaultsKey.stabilization),
            let restored = CameraStabilization(rawValue: raw) {
@@ -872,6 +877,7 @@ final class CameraSession: NSObject, ObservableObject {
     func setColorSpace(_ newColorSpace: CameraColorSpace) {
         sessionQueue.async { [weak self] in
             guard let self, !self.movieOutput.isRecording else { return }
+            self.colorSpacePreferenceRestored = true
             self.currentColorSpace = newColorSpace
             // Most-recent-choice-wins: HDR/Log need HEVC (or ProRes), so
             // picking them while on H.264 switches the codec to HEVC.
@@ -924,6 +930,15 @@ final class CameraSession: NSObject, ObservableObject {
             spaces.append(.log)
         }
         if spaces.isEmpty { spaces = [.sdr] }
+        // No saved preference yet: default to HDR like Apple's app when
+        // the format supports it. If this format cannot, keep waiting
+        // for one that can instead of locking in SDR.
+        if !colorSpacePreferenceRestored,
+           spaces.contains(.hdr),
+           currentCodec != .h264 {
+            currentColorSpace = .hdr
+            colorSpacePreferenceRestored = true
+        }
         if !spaces.contains(currentColorSpace) {
             currentColorSpace = spaces.contains(.sdr) ? .sdr : spaces[0]
             publishStatus("当前格式不支持所选色彩空间，已切换为 \(currentColorSpace.title)。")
@@ -994,7 +1009,11 @@ final class CameraSession: NSObject, ObservableObject {
         let resolvedStabilization = currentStabilization
         let defaults = UserDefaults.standard
         defaults.set(resolvedCodec.rawValue, forKey: DefaultsKey.codec)
-        defaults.set(resolvedColorSpace.rawValue, forKey: DefaultsKey.colorSpace)
+        // Do not persist a color space the user never chose while the
+        // HDR default is still pending a capable format.
+        if colorSpacePreferenceRestored {
+            defaults.set(resolvedColorSpace.rawValue, forKey: DefaultsKey.colorSpace)
+        }
         defaults.set(resolvedStabilization.rawValue, forKey: DefaultsKey.stabilization)
         DispatchQueue.main.async {
             self.codec = resolvedCodec

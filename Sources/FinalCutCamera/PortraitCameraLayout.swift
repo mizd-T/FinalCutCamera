@@ -2,13 +2,59 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// Portrait camera layout matching Apple's Final Cut Camera: status pills
-/// and storage/format card at the top, focal-length and lens selector above
-/// the toolbar, thumbnail / record / flip-camera along the bottom.
+/// Shared portrait geometry so CameraScreen (preview + monitor overlay)
+/// and PortraitCameraLayout (chrome) agree on the inset preview card:
+/// black background, status pills above the card, toolbar overlapping
+/// the card's bottom edge, record row on black below.
+enum PortraitPreviewGeometry {
+    static let sideMargin: CGFloat = 12
+    static let cornerRadius: CGFloat = 26
+    static let pillsHeight: CGFloat = 30
+    static let toolbarHeight: CGFloat = 56
+    static let bottomRowHeight: CGFloat = 72
+
+    static func pillsTop(safeAreaInsets: EdgeInsets) -> CGFloat {
+        max(safeAreaInsets.top, 8) + 6
+    }
+
+    static func bottomPad(safeAreaInsets: EdgeInsets) -> CGFloat {
+        max(safeAreaInsets.bottom, 12)
+    }
+
+    static func toolbarBottom(fullSize: CGSize, safeAreaInsets: EdgeInsets) -> CGFloat {
+        fullSize.height - bottomPad(safeAreaInsets: safeAreaInsets) - bottomRowHeight - 12
+    }
+
+    static func toolbarCenterY(fullSize: CGSize, safeAreaInsets: EdgeInsets) -> CGFloat {
+        toolbarBottom(fullSize: fullSize, safeAreaInsets: safeAreaInsets) - toolbarHeight / 2
+    }
+
+    static func bottomRowCenterY(fullSize: CGSize, safeAreaInsets: EdgeInsets) -> CGFloat {
+        fullSize.height - bottomPad(safeAreaInsets: safeAreaInsets) - bottomRowHeight / 2
+    }
+
+    static func previewRect(fullSize: CGSize, safeAreaInsets: EdgeInsets) -> CGRect {
+        let top = pillsTop(safeAreaInsets: safeAreaInsets) + pillsHeight + 10
+        // The toolbar overlaps the card's bottom edge: its lower part
+        // hangs ~14pt below the card, as in Apple's layout.
+        let bottom = toolbarBottom(fullSize: fullSize, safeAreaInsets: safeAreaInsets) - 14
+        return CGRect(
+            x: sideMargin,
+            y: top,
+            width: max(0, fullSize.width - sideMargin * 2),
+            height: max(0, bottom - top)
+        )
+    }
+}
+
+/// Portrait camera layout matching Apple's Final Cut Camera: black
+/// background, inset rounded preview card, status pills above it,
+/// compact info card inside its top-left, focal selector and toolbar
+/// at its bottom edge, thumbnail / record / flip on black below.
 ///
 /// Manual controls and settings open as sheets (owned by CameraScreen);
-/// the monitor panel slides up in-layout above the bottom bar so the record
-/// button stays reachable while it is open.
+/// the monitor panel slides up in-layout above the bottom row so the
+/// record button stays reachable while it is open.
 struct PortraitCameraLayout: View {
     @ObservedObject var camera: CameraSession
     /// Passed from CameraScreen's outer GeometryReader, which respects
@@ -29,52 +75,88 @@ struct PortraitCameraLayout: View {
     @State private var freeBytes: Int64 = 0
     @State private var toastMessage: String?
 
+    /// Dark chrome color used by Apple's pills / cards / toolbar.
+    private var chromeColor: Color { Color(white: 0.16).opacity(0.92) }
+
     var body: some View {
         GeometryReader { geometry in
+            let fullSize = geometry.size
+            let previewRect = PortraitPreviewGeometry.previewRect(
+                fullSize: fullSize,
+                safeAreaInsets: safeAreaInsets
+            )
+
             ZStack {
+                // Guides are clipped to the preview card.
                 guideOverlays
+                    .frame(width: previewRect.width, height: previewRect.height)
+                    .clipShape(
+                        RoundedRectangle(
+                            cornerRadius: PortraitPreviewGeometry.cornerRadius,
+                            style: .continuous
+                        )
+                    )
+                    .position(x: previewRect.midX, y: previewRect.midY)
                     .allowsHitTesting(false)
 
                 if camera.monitorTools.contains(.histogram) {
                     HistogramView(model: camera.monitorModel)
                         .frame(width: 152, height: 86)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .padding(.leading, 16)
-                        // Clear of the meter / lens / toolbar / bottom rows.
-                        .padding(.bottom, bottomStackHeight + 14)
+                        .position(
+                            x: previewRect.minX + 12 + 76,
+                            y: previewRect.maxY - 150
+                        )
                         .allowsHitTesting(false)
                 }
 
-                VStack(spacing: 0) {
-                    statusPills
-                        .padding(.top, max(safeAreaInsets.top, 8) + 4)
+                statusPills
+                    .frame(width: max(0, fullSize.width - 32))
+                    .position(
+                        x: fullSize.width / 2,
+                        y: PortraitPreviewGeometry.pillsTop(safeAreaInsets: safeAreaInsets)
+                            + PortraitPreviewGeometry.pillsHeight / 2
+                    )
 
-                    infoCard
-                        .padding(.top, 10)
+                infoCard
+                    .frame(width: min(212, previewRect.width * 0.58), height: 96)
+                    .position(
+                        x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
+                        y: previewRect.minY + 12 + 48
+                    )
 
-                    if camera.isRecording {
-                        recordingTimeCapsule
-                            .padding(.top, 10)
-                    }
-
-                    Spacer(minLength: 12)
-
-                    focalAndMeterRow
-                        .padding(.bottom, 10)
-
-                    if camera.lensOptions.count > 1 {
-                        lensSelector
-                            .padding(.bottom, 12)
-                    }
-
-                    toolbarRow
-                        .padding(.bottom, 14)
-
-                    bottomRow
-                        .padding(.bottom, max(safeAreaInsets.bottom, 8) + 6)
+                if camera.isRecording {
+                    recordingTimeCapsule
+                        .position(x: previewRect.maxX - 72, y: previewRect.minY + 26)
                 }
-                .padding(.horizontal, 16)
-                .frame(width: geometry.size.width, height: geometry.size.height)
+
+                focalSelector
+                    .position(x: fullSize.width / 2, y: previewRect.maxY - 76)
+
+                toolbarRow
+                    .frame(
+                        width: max(0, fullSize.width - 40),
+                        height: PortraitPreviewGeometry.toolbarHeight
+                    )
+                    .position(
+                        x: fullSize.width / 2,
+                        y: PortraitPreviewGeometry.toolbarCenterY(
+                            fullSize: fullSize,
+                            safeAreaInsets: safeAreaInsets
+                        )
+                    )
+
+                bottomRow
+                    .frame(
+                        width: max(0, fullSize.width - 48),
+                        height: PortraitPreviewGeometry.bottomRowHeight
+                    )
+                    .position(
+                        x: fullSize.width / 2,
+                        y: PortraitPreviewGeometry.bottomRowCenterY(
+                            fullSize: fullSize,
+                            safeAreaInsets: safeAreaInsets
+                        )
+                    )
 
                 if monitorPanelOpen {
                     LandscapeMonitorPanel(
@@ -90,7 +172,7 @@ struct PortraitCameraLayout: View {
                         selectedAspectRatio: $selectedAspectRatio,
                         onClose: { closeMonitorPanel() }
                     )
-                    .frame(width: min(360, geometry.size.width - 24), height: 392)
+                    .frame(width: min(360, fullSize.width - 24), height: 392)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     // Sit above the bottom row so record stays tappable.
                     .padding(.bottom, max(safeAreaInsets.bottom, 8) + 102)
@@ -121,10 +203,13 @@ struct PortraitCameraLayout: View {
                         .background(.black.opacity(0.55), in: Capsule())
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(.leading, 16)
-                        .padding(.bottom, bottomStackHeight + 14)
+                        .padding(
+                            .bottom,
+                            fullSize.height - previewRect.maxY + 58
+                        )
                 }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            .frame(width: fullSize.width, height: fullSize.height)
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -146,24 +231,19 @@ struct PortraitCameraLayout: View {
         }
     }
 
-    /// Approximate height of the stacked bottom controls, used to float the
-    /// histogram / status capsule clear of them.
-    private var bottomStackHeight: CGFloat {
-        // meter row + lens selector + toolbar + bottom row + spacings
-        camera.lensOptions.count > 1 ? 262 : 214
-    }
-
-    // MARK: - Top status pills
+    // MARK: - Top status pills (spread across the full width)
 
     private var statusPills: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 0) {
             statusPill(
                 value: camera.exposureMode == .automatic
-                    ? String(format: "%+.1fEV", camera.exposureTargetBias)
+                    ? String(format: "%.1fEV", camera.exposureTargetBias)
                     : shutterAngleLabel,
-                symbol: "timer",
+                symbol: "plusminus.circle",
                 isManual: camera.exposureMode == .manual
             ) { onOpenControls(.exposure) }
+
+            Spacer(minLength: 6)
 
             statusPill(
                 value: camera.focusMode == .automatic ? "AF" : "MF",
@@ -171,14 +251,18 @@ struct PortraitCameraLayout: View {
                 isManual: camera.focusMode == .manual
             ) { onOpenControls(.focus) }
 
+            Spacer(minLength: 6)
+
             statusPill(
                 value: "\(Int(camera.whiteBalanceKelvin.rounded()))K",
                 symbol: "thermometer.medium",
                 isManual: camera.whiteBalanceMode == .manual
             ) { onOpenControls(.whiteBalance) }
 
+            Spacer(minLength: 6)
+
             statusPill(
-                value: String(format: "%+.0f", camera.whiteBalanceTint),
+                value: String(format: "%.0f", camera.whiteBalanceTint),
                 symbol: "drop",
                 isManual: camera.whiteBalanceMode == .manual
             ) { onOpenControls(.whiteBalance) }
@@ -192,20 +276,19 @@ struct PortraitCameraLayout: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(0.65))
                 Text(value)
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(isManual ? .yellow : .white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(.black.opacity(0.5), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+            .padding(.horizontal, 9)
+            .frame(height: PortraitPreviewGeometry.pillsHeight)
+            .background(chromeColor, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -216,58 +299,48 @@ struct PortraitCameraLayout: View {
         return "\(Int(angle.rounded()))°"
     }
 
-    // MARK: - Storage / format / battery card
+    // MARK: - Compact info card inside preview top-left
 
     private var infoCard: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(remainingTimeText)
-                    .font(.system(size: 21, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text("可用空间")
-                    .font(.system(size: 11, weight: .medium))
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
+                Text("iPhone")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer(minLength: 6)
+                Image(systemName: batterySymbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isCharging ? .green : .white.opacity(0.85))
+                Text(batteryPercent.map { "\($0)%" } ?? "—")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
             }
 
-            Rectangle()
-                .fill(.white.opacity(0.14))
-                .frame(width: 1, height: 38)
+            // Always rendered: the previous full-width card gave the
+            // right column layoutPriority(1) + maxWidth .infinity, which
+            // starved this column to zero width and hid the text.
+            Text(remainingTimeText)
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
 
-            VStack(alignment: .trailing, spacing: 5) {
-                Text(formatSummary)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                HStack(spacing: 5) {
-                    Image(systemName: batterySymbol)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                    Text(batteryPercent.map { "\($0)%" } ?? "—")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.85))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .layoutPriority(1)
+            Text(formatSummary)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 340)
-        .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(.black.opacity(0.47))
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(.white.opacity(0.08), lineWidth: 1)
-                }
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            chromeColor,
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
     }
 
     private var formatSummary: String {
@@ -341,12 +414,12 @@ struct PortraitCameraLayout: View {
                     .fill(Color.red)
                     .frame(width: 8, height: 8)
                 Text(recordingTime(at: timeline.date))
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.white)
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .background(Color.red.opacity(0.82), in: Capsule())
         }
         .allowsHitTesting(false)
@@ -367,126 +440,104 @@ struct PortraitCameraLayout: View {
         )
     }
 
-    // MARK: - Focal length + audio meter
+    // MARK: - Focal selector (plain number / selected dark circle)
 
-    private var focalAndMeterRow: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            audioMeter
-            Spacer(minLength: 8)
-            Text(focalLengthText)
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
-        }
-    }
-
-    /// Effective focal length: selected lens base (from its "26 mm" title)
-    /// scaled by digital zoom. Front camera has no lens options, so the
-    /// zoom factor is shown instead of inventing a focal length.
-    private var focalLengthText: String {
-        guard let lens = camera.lensOptions.first(where: { $0.id == camera.selectedLensID }),
-              let base = Double(lens.title.filter { $0.isNumber }) else {
-            return String(format: "%.1f×", camera.zoomFactor)
-        }
-        return "\(Int((base * camera.zoomFactor).rounded())) MM"
-    }
-
-    private var audioMeter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(0..<2, id: \.self) { index in
-                let level = camera.audioLevels.indices.contains(index) ? camera.audioLevels[index] : 0
-                let peak = camera.audioPeaks.indices.contains(index) ? camera.audioPeaks[index] : 0
-                let barColor: Color = level > 0.88 ? .red : (level > 0.68 ? .yellow : .green)
-
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(.white.opacity(0.16))
-                        Capsule()
-                            .fill(barColor)
-                            .frame(width: max(3, geometry.size.width * min(max(level, 0), 1)))
-                        Rectangle()
-                            .fill(.white.opacity(0.9))
-                            .frame(width: 2, height: 7)
-                            .offset(x: min(max(peak, 0), 1) * max(geometry.size.width - 2, 0))
+    @ViewBuilder
+    private var focalSelector: some View {
+        if camera.lensOptions.count > 1 {
+            HStack(spacing: 18) {
+                ForEach(camera.lensOptions) { lens in
+                    let millimeters = lens.title.filter { $0.isNumber }
+                    let isSelected = camera.selectedLensID == lens.id
+                    Button {
+                        camera.switchRearLens(lens.id)
+                    } label: {
+                        if isSelected {
+                            VStack(spacing: 0) {
+                                Text(millimeters)
+                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                Text("MM")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                            }
+                            .foregroundStyle(.yellow)
+                            .frame(width: 54, height: 54)
+                            .background(chromeColor, in: Circle())
+                            .contentShape(Circle())
+                        } else {
+                            Text(millimeters)
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .disabled(camera.isRecording)
+                    .accessibilityLabel("镜头 \(lens.title)")
                 }
-                .frame(height: 5)
             }
-        }
-        .frame(width: 128)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(.white.opacity(0.08), lineWidth: 1)
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("录音音量电平")
-        .accessibilityValue(camera.isRecording ? "正在监测麦克风输入" : "开始录制后显示音量")
-    }
-
-    // MARK: - Lens selector
-
-    private var lensSelector: some View {
-        HStack(spacing: 6) {
-            ForEach(camera.lensOptions) { lens in
-                Button {
-                    camera.switchRearLens(lens.id)
-                } label: {
-                    Text(lens.title.replacingOccurrences(of: " ", with: ""))
-                        .font(.system(
-                            size: 13,
-                            weight: camera.selectedLensID == lens.id ? .bold : .medium,
-                            design: .rounded
-                        ))
-                        .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.78))
-                        .frame(minWidth: 52, minHeight: 36)
-                        .background(
-                            camera.selectedLensID == lens.id ? .black.opacity(0.78) : .black.opacity(0.42),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().stroke(
-                                .white.opacity(camera.selectedLensID == lens.id ? 0.22 : 0.10),
-                                lineWidth: 1
-                            )
-                        )
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(camera.isRecording)
+        } else {
+            // Front camera: no lens options; show zoom in the same
+            // selected-circle style instead of inventing a focal length.
+            VStack(spacing: 0) {
+                Text(String(format: "%.1f", camera.zoomFactor))
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                Text("×")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
             }
+            .foregroundStyle(.yellow)
+            .frame(width: 54, height: 54)
+            .background(chromeColor, in: Circle())
+            .allowsHitTesting(false)
         }
     }
 
-    // MARK: - Toolbar
+    // MARK: - Toolbar overlapping the preview bottom edge
 
     private var toolbarRow: some View {
-        HStack(spacing: 22) {
-            toolbarButton("rectangle.3.group", label: "多机位", isActive: false) {
+        HStack(spacing: 12) {
+            toolbarCircle("rectangle.3.group", label: "多机位", isActive: false) {
                 showToast("多机位尚未实现")
             }
-            toolbarButton("slider.horizontal.3", label: "手动控制", isActive: false) {
-                onOpenControls(.exposure)
-            }
-            toolbarButton(
-                "square.stack.3d.up",
-                label: "监视工具",
-                isActive: monitorPanelOpen || !camera.monitorTools.isEmpty || camera.gridEnabled || camera.levelEnabled
-            ) {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                    monitorPanelOpen.toggle()
+
+            HStack(spacing: 0) {
+                toolbarCapsuleButton(
+                    "switch.2",
+                    label: "手动控制",
+                    isActive: false
+                ) {
+                    onOpenControls(.exposure)
+                }
+                toolbarCapsuleButton(
+                    "square.stack.3d.up",
+                    label: "监视工具",
+                    isActive: monitorPanelOpen && monitorPage == 0
+                        || !camera.monitorTools.isEmpty
+                ) {
+                    toggleMonitorPanel(page: 0)
+                }
+                // Third slot: overlays page (grid / level / crop guides).
+                toolbarCapsuleButton(
+                    "square.grid.3x3",
+                    label: "叠层工具",
+                    isActive: monitorPanelOpen && monitorPage == 1
+                        || camera.gridEnabled || camera.levelEnabled
+                ) {
+                    toggleMonitorPanel(page: 1)
                 }
             }
-            toolbarButton("gearshape", label: "设置", isActive: false) {
+            .frame(maxWidth: .infinity)
+            .frame(height: PortraitPreviewGeometry.toolbarHeight)
+            .background(chromeColor, in: Capsule())
+
+            toolbarCircle("gearshape", label: "设置", isActive: false) {
                 onOpenSettings()
             }
         }
     }
 
-    private func toolbarButton(
+    private func toolbarCircle(
         _ symbol: String,
         label: String,
         isActive: Bool,
@@ -494,18 +545,49 @@ struct PortraitCameraLayout: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(isActive ? .yellow : .white.opacity(0.92))
-                .frame(width: 48, height: 48)
-                .background(.black.opacity(0.5), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(isActive ? .yellow : .white.opacity(0.95))
+                .frame(
+                    width: PortraitPreviewGeometry.toolbarHeight,
+                    height: PortraitPreviewGeometry.toolbarHeight
+                )
+                .background(chromeColor, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    // MARK: - Bottom row
+    private func toolbarCapsuleButton(
+        _ symbol: String,
+        label: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(isActive ? .yellow : .white.opacity(0.95))
+                .frame(maxWidth: .infinity)
+                .frame(height: PortraitPreviewGeometry.toolbarHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func toggleMonitorPanel(page: Int) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            if monitorPanelOpen && monitorPage == page {
+                monitorPanelOpen = false
+            } else {
+                monitorPage = page
+                monitorPanelOpen = true
+            }
+        }
+    }
+
+    // MARK: - Bottom row on black
 
     private var bottomRow: some View {
         HStack(alignment: .center) {
@@ -519,19 +601,15 @@ struct PortraitCameraLayout: View {
                             .scaledToFill()
                     } else {
                         Image(systemName: "photo.on.rectangle")
-                            .font(.system(size: 22, weight: .medium))
+                            .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(.black.opacity(0.5))
+                            .background(chromeColor)
                     }
                 }
-                .frame(width: 54, height: 54)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(.white.opacity(0.22), lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: 56, height: 56)
+                .clipShape(Circle())
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("媒体库")
@@ -545,21 +623,25 @@ struct PortraitCameraLayout: View {
                     Task { await camera.startRecording() }
                 }
             } label: {
-                Circle()
-                    .stroke(.white, lineWidth: 4)
-                    .frame(width: 78, height: 78)
-                    .overlay {
-                        if camera.isRecording {
+                if camera.isRecording {
+                    Circle()
+                        .fill(chromeColor)
+                        .frame(width: 68, height: 68)
+                        .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color.red)
-                                .frame(width: 27, height: 27)
-                        } else {
-                            Circle()
-                                .fill(Color(red: 0.88, green: 0.10, blue: 0.08))
-                                .frame(width: 62, height: 62)
+                                .frame(width: 26, height: 26)
                         }
-                    }
-                    .shadow(color: .black.opacity(0.38), radius: 9, y: 3)
+                        .contentShape(Circle())
+                } else {
+                    Circle()
+                        .fill(Color(red: 0.92, green: 0.08, blue: 0.06))
+                        .frame(width: 68, height: 68)
+                        .overlay {
+                            Circle().stroke(.black.opacity(0.35), lineWidth: 1)
+                        }
+                        .contentShape(Circle())
+                }
             }
             .buttonStyle(.plain)
             .disabled(!camera.isRunning)
@@ -573,10 +655,9 @@ struct PortraitCameraLayout: View {
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 54, height: 54)
-                    .background(.black.opacity(0.5), in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .frame(width: 56, height: 56)
+                    .background(chromeColor, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
