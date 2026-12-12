@@ -399,8 +399,11 @@ final class CameraSession: NSObject, ObservableObject {
             savedFrameRate = defaults.integer(forKey: DefaultsKey.frameRate)
         }
         if defaults.object(forKey: DefaultsKey.portraitAudioMeter) != nil {
-            portraitAudioMeterEnabled = defaults.bool(forKey: DefaultsKey.portraitAudioMeter)
-            portraitMeterEnabled = portraitAudioMeterEnabled
+            // Local first: reading a stored property before
+            // super.init() is a compile error in a subclass.
+            let meterEnabled = defaults.bool(forKey: DefaultsKey.portraitAudioMeter)
+            portraitAudioMeterEnabled = meterEnabled
+            portraitMeterEnabled = meterEnabled
         }
         super.init()
         let center = NotificationCenter.default

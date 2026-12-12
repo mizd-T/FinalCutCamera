@@ -1245,6 +1245,14 @@ struct PortraitSettingsView: View {
                 .labelsHidden()
                 .tint(.yellow)
         }
+        scopeAndMeterRows
+    }
+
+    /// Histogram / parade / portrait meter rows. Split out of
+    /// `exposureToolsLowerRows` so neither builder expression is
+    /// large enough to risk a type-checker timeout.
+    @ViewBuilder
+    private var scopeAndMeterRows: some View {
         SettingsRowDivider()
         SettingsRow(title: "直方图") {
             Toggle("", isOn: toolBinding(.histogram))
