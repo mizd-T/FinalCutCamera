@@ -13,10 +13,6 @@ struct LandscapeCameraLayout: View {
     @State private var activePanel: LandscapePanelKind?
     @State private var selectedControl: CameraControlSection = .focus
     @State private var monitorPage = 0
-    @State private var cropEnabled = false
-    @State private var aspectGuidesEnabled = false
-    @State private var selectedAspectRatio = "关闭"
-    @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
     @State private var zoomSliderOpen = false
 
@@ -42,9 +38,6 @@ struct LandscapeCameraLayout: View {
         }
         .background(Color.clear)
         .preferredColorScheme(.dark)
-        .onChange(of: camera.isRecording) { _, isRecording in
-            recordingStartedAt = isRecording ? Date() : nil
-        }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshBatteryLevel()
@@ -65,17 +58,19 @@ struct LandscapeCameraLayout: View {
             ZStack {
                 // Frame-processed monitor overlay (peaking / zebra / false
                 // color) sits directly above the preview, below the guides.
-                if camera.monitorTools.needsOverlayImage {
+                if camera.overlaysVisible && camera.monitorTools.needsOverlayImage {
                     MonitorOverlayView(model: camera.monitorModel)
                 }
 
-                focusGuide
-                    .allowsHitTesting(false)
+                if camera.overlaysVisible {
+                    focusGuide
+                        .allowsHitTesting(false)
 
-                monitorOverlays
-                    .allowsHitTesting(false)
+                    monitorOverlays
+                        .allowsHitTesting(false)
+                }
 
-                if camera.monitorTools.contains(.histogram) {
+                if camera.overlaysVisible && camera.monitorTools.contains(.histogram) {
                     HistogramView(model: camera.monitorModel)
                         .frame(width: 152, height: 86)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -89,7 +84,7 @@ struct LandscapeCameraLayout: View {
                         .allowsHitTesting(false)
 
                     TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
-                        Text(recordingTime(at: timeline.date))
+                        Text(camera.recordingTimeText(at: timeline.date))
                             .font(.system(size: 15, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(.white)
@@ -160,11 +155,11 @@ struct LandscapeCameraLayout: View {
                         peakingEnabled: toolBinding(.peaking),
                         falseColorEnabled: toolBinding(.falseColor),
                         zebraEnabled: toolBinding(.zebra),
-                        cropEnabled: $cropEnabled,
-                        aspectGuidesEnabled: $aspectGuidesEnabled,
+                        cropEnabled: $camera.cropEnabled,
+                        aspectGuidesEnabled: $camera.aspectGuidesEnabled,
                         gridEnabled: $camera.gridEnabled,
                         levelEnabled: $camera.levelEnabled,
-                        selectedAspectRatio: $selectedAspectRatio,
+                        selectedAspectRatio: $camera.selectedAspectRatio,
                         onClose: { closePanel() }
                     )
                     .frame(width: panelWidth, height: monitorPanelHeight)
@@ -206,17 +201,6 @@ struct LandscapeCameraLayout: View {
     }
 
 
-    private func recordingTime(at date: Date) -> String {
-        guard let recordingStartedAt else { return "00:00:00" }
-        let fps = max(camera.frameRate, 1)
-        let totalFrames = max(0, Int(date.timeIntervalSince(recordingStartedAt) * Double(fps)))
-        let totalSeconds = totalFrames / fps
-        let frames = totalFrames % fps
-        let hours = totalSeconds / 3600
-        let minutes = (totalSeconds % 3600) / 60
-        let seconds = totalSeconds % 60
-        return String(format: "%02d:%02d:%02d:%02d", hours, minutes, seconds, frames)
-    }
 
     private var leftStatusRail: some View {
         VStack(spacing: 0) {
@@ -392,7 +376,7 @@ struct LandscapeCameraLayout: View {
     private var monitorOverlays: some View {
         GeometryReader { geometry in
             ZStack {
-                if cropEnabled {
+                if camera.cropEnabled {
                     let cropHeight = min(geometry.size.height, geometry.size.width / 2.35)
                     let maskHeight = max(0, (geometry.size.height - cropHeight) / 2)
                     VStack(spacing: 0) {
@@ -405,7 +389,7 @@ struct LandscapeCameraLayout: View {
                         .frame(width: geometry.size.width, height: cropHeight)
                 }
 
-                if aspectGuidesEnabled && selectedAspectRatio != "关闭" {
+                if camera.aspectGuidesEnabled && camera.selectedAspectRatio != "关闭" {
                     Rectangle()
                         .stroke(.white.opacity(0.52), lineWidth: 1)
                         .aspectRatio(selectedAspectRatioValue, contentMode: .fit)
@@ -427,12 +411,8 @@ struct LandscapeCameraLayout: View {
                 }
 
                 if camera.levelEnabled {
-                    HStack(spacing: 5) {
-                        Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
-                        Circle().stroke(.yellow.opacity(0.8), lineWidth: 1).frame(width: 7, height: 7)
-                        Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
-                    }
-                    .frame(maxHeight: .infinity, alignment: .center)
+                    LevelIndicatorView(model: camera.levelModel)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
             }
         }
@@ -470,6 +450,18 @@ struct LandscapeCameraLayout: View {
                         .fill(.black.opacity(0.47))
                 }
         }
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture {
+            // Tapping the recording details opens format settings,
+            // like Apple's app.
+            selectedControl = .format
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                activePanel = .controls
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("录制详情，轻点打开格式设置")
+        .accessibilityValue(formatSummary)
     }
 
     private var formatSummary: String {
@@ -549,7 +541,7 @@ struct LandscapeCameraLayout: View {
     }
 
     private var selectedAspectRatioValue: CGFloat {
-        switch selectedAspectRatio {
+        switch camera.selectedAspectRatio {
         case "正方形": return 1
         case "4:3": return 4.0 / 3.0
         case "16:9": return 16.0 / 9.0

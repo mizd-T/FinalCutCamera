@@ -126,6 +126,21 @@ enum CameraOrientationLock: String, CaseIterable, Identifiable {
     }
 }
 
+/// Recording capsule display: elapsed duration or time-of-day
+/// timecode, like Apple's timecode options.
+enum CameraTimecodeMode: String, CaseIterable, Identifiable {
+    case elapsed
+    case timeOfDay
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .elapsed: return "录制时长"
+        case .timeOfDay: return "时间码"
+        }
+    }
+}
+
 /// One selectable audio input (built-in mic, wired headset, USB mic…).
 struct AudioInputOption: Identifiable, Hashable {
     let id: String // AVAudioSessionPortDescription.uid
@@ -228,7 +243,33 @@ final class CameraSession: NSObject, ObservableObject {
     /// Pure-SwiftUI guide overlays, shared by portrait and landscape so
     /// they survive rotation like the frame-processed monitor tools.
     @Published var gridEnabled = false
-    @Published var levelEnabled = false
+    @Published var levelEnabled = false {
+        didSet {
+            if levelEnabled {
+                levelModel.start()
+            } else {
+                levelModel.stop()
+            }
+        }
+    }
+    /// Crop / aspect guides also live on the session (they used to be
+    /// per-layout @State, so portrait and landscape disagreed and the
+    /// settings Tools page could not bind to them).
+    @Published var cropEnabled = false
+    @Published var aspectGuidesEnabled = false
+    @Published var selectedAspectRatio = "关闭"
+    /// Two-finger tap on the preview hides/shows every monitor overlay
+    /// without losing the individual tool toggle states (Apple 2.4).
+    @Published private(set) var overlaysVisible = true
+    /// Focus-peaking sensitivity 0...1 (higher = more edges shown).
+    @Published private(set) var peakingSensitivity: Double = 0.65
+    /// Zebra / overexposure threshold as luma 0.70...1.00.
+    @Published private(set) var zebraThreshold: Double = 0.95
+    @Published private(set) var timecodeMode: CameraTimecodeMode = .elapsed
+
+    /// Tilt/roll for the level indicator. Separate observable so
+    /// ~30 Hz motion updates only invalidate the level view.
+    let levelModel = LevelModel()
 
     /// Latest monitor overlay / histogram. Separate observable so frame-rate
     /// updates do not invalidate the whole camera layout.
@@ -273,6 +314,9 @@ final class CameraSession: NSObject, ObservableObject {
         static let orientationLock = "settings.orientationLock"
         static let mirrorFrontCamera = "settings.mirrorFrontCamera"
         static let audioInputUID = "settings.audioInputUID"
+        static let peakingSensitivity = "monitor.peakingSensitivity"
+        static let zebraThreshold = "monitor.zebraThreshold"
+        static let timecodeMode = "settings.timecodeMode"
     }
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
@@ -312,6 +356,16 @@ final class CameraSession: NSObject, ObservableObject {
             mirrorFrontCamera = defaults.bool(forKey: DefaultsKey.mirrorFrontCamera)
         }
         selectedAudioInputUID = defaults.string(forKey: DefaultsKey.audioInputUID)
+        if defaults.object(forKey: DefaultsKey.peakingSensitivity) != nil {
+            peakingSensitivity = min(max(defaults.double(forKey: DefaultsKey.peakingSensitivity), 0), 1)
+        }
+        if defaults.object(forKey: DefaultsKey.zebraThreshold) != nil {
+            zebraThreshold = min(max(defaults.double(forKey: DefaultsKey.zebraThreshold), 0.70), 1)
+        }
+        if let raw = defaults.string(forKey: DefaultsKey.timecodeMode),
+           let restored = CameraTimecodeMode(rawValue: raw) {
+            timecodeMode = restored
+        }
         super.init()
         let center = NotificationCenter.default
         notificationObservers.append(
@@ -378,6 +432,8 @@ final class CameraSession: NSObject, ObservableObject {
         // Create the monitor processor now, on one thread, rather than
         // lazily from whichever queue touches it first.
         _ = monitorProcessor
+        monitorProcessor.setPeakingSensitivity(peakingSensitivity)
+        monitorProcessor.setZebraThreshold(zebraThreshold)
     }
 
     deinit {
@@ -1373,6 +1429,63 @@ final class CameraSession: NSObject, ObservableObject {
                 DispatchQueue.main.async { self.monitorTools = [] }
                 self.monitorProcessor.setTools([])
             }
+        }
+    }
+
+    /// Two-finger tap: hide/show all monitor overlays at once. Tool
+    /// toggle states are preserved; frame processing keeps running so
+    /// overlays reappear instantly.
+    func toggleOverlaysVisibility() {
+        overlaysVisible.toggle()
+        publishStatus(overlaysVisible ? "监视叠层已显示。" : "监视叠层已隐藏，双指轻点恢复。")
+    }
+
+    func setPeakingSensitivity(_ value: Double) {
+        peakingSensitivity = min(max(value, 0), 1)
+        UserDefaults.standard.set(peakingSensitivity, forKey: DefaultsKey.peakingSensitivity)
+        monitorProcessor.setPeakingSensitivity(peakingSensitivity)
+    }
+
+    func setZebraThreshold(_ value: Double) {
+        zebraThreshold = min(max(value, 0.70), 1)
+        UserDefaults.standard.set(zebraThreshold, forKey: DefaultsKey.zebraThreshold)
+        monitorProcessor.setZebraThreshold(zebraThreshold)
+    }
+
+    func setTimecodeMode(_ mode: CameraTimecodeMode) {
+        timecodeMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.timecodeMode)
+    }
+
+    /// Recording capsule text honoring the timecode mode setting:
+    /// elapsed since record start, or running time-of-day timecode.
+    func recordingTimeText(at date: Date) -> String {
+        let fps = max(frameRate, 1)
+        switch timecodeMode {
+        case .elapsed:
+            guard let recordingStartedAt else { return "00:00:00:00" }
+            let totalFrames = max(0, Int(date.timeIntervalSince(recordingStartedAt) * Double(fps)))
+            let totalSeconds = totalFrames / fps
+            return String(
+                format: "%02d:%02d:%02d:%02d",
+                totalSeconds / 3600,
+                (totalSeconds % 3600) / 60,
+                totalSeconds % 60,
+                totalFrames % fps
+            )
+        case .timeOfDay:
+            let components = Calendar.current.dateComponents(
+                [.hour, .minute, .second, .nanosecond],
+                from: date
+            )
+            let frames = min(fps - 1, (components.nanosecond ?? 0) * fps / 1_000_000_000)
+            return String(
+                format: "%02d:%02d:%02d:%02d",
+                components.hour ?? 0,
+                components.minute ?? 0,
+                components.second ?? 0,
+                frames
+            )
         }
     }
 

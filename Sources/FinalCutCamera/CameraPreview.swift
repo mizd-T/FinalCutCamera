@@ -8,6 +8,8 @@ struct CameraPreview: UIViewRepresentable {
     let onTap: (CGPoint, CGPoint) -> Void
     /// (devicePoint, layerPoint) for touch-and-hold: AE/AF lock.
     let onLongPress: (CGPoint, CGPoint) -> Void
+    /// Two-finger tap: hide/show monitor overlays (Apple 2.4).
+    var onTwoFingerTap: (() -> Void)? = nil
     var onRotationAngleChange: ((CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> PreviewView {
@@ -16,6 +18,7 @@ struct CameraPreview: UIViewRepresentable {
         view.configure(with: session)
         view.onTap = onTap
         view.onLongPress = onLongPress
+        view.onTwoFingerTap = onTwoFingerTap
         view.onRotationAngleChange = onRotationAngleChange
         return view
     }
@@ -24,6 +27,7 @@ struct CameraPreview: UIViewRepresentable {
         uiView.configure(with: session)
         uiView.onTap = onTap
         uiView.onLongPress = onLongPress
+        uiView.onTwoFingerTap = onTwoFingerTap
         uiView.onRotationAngleChange = onRotationAngleChange
     }
 }
@@ -31,6 +35,7 @@ struct CameraPreview: UIViewRepresentable {
 final class PreviewView: UIView {
     var onTap: ((CGPoint, CGPoint) -> Void)?
     var onLongPress: ((CGPoint, CGPoint) -> Void)?
+    var onTwoFingerTap: (() -> Void)?
     var onRotationAngleChange: ((CGFloat) -> Void)?
 
     private var observedSession: AVCaptureSession?
@@ -110,8 +115,16 @@ final class PreviewView: UIView {
         // A touch-and-hold must not also fire the tap (which would
         // immediately unlock what the long press just locked).
         tap.require(toFail: longPress)
+        let twoFingerTap = UITapGestureRecognizer(
+            target: self,
+            action: #selector(handleTwoFingerTap(_:))
+        )
+        twoFingerTap.numberOfTouchesRequired = 2
+        // A two-finger tap must not also register as a focus tap.
+        tap.require(toFail: twoFingerTap)
         addGestureRecognizer(tap)
         addGestureRecognizer(longPress)
+        addGestureRecognizer(twoFingerTap)
     }
 
     private func refreshRotationCoordinator() {
@@ -172,6 +185,10 @@ final class PreviewView: UIView {
         let layerPoint = recognizer.location(in: self)
         let devicePoint = previewLayer.captureDevicePointConverted(fromLayerPoint: layerPoint)
         onLongPress?(devicePoint, layerPoint)
+    }
+
+    @objc private func handleTwoFingerTap(_ recognizer: UITapGestureRecognizer) {
+        onTwoFingerTap?()
     }
 }
 

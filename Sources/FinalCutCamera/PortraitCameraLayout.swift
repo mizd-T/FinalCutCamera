@@ -64,12 +64,12 @@ struct PortraitCameraLayout: View {
     let onOpenMedia: () -> Void
     let onOpenControls: (CameraControlSection) -> Void
     let onOpenSettings: () -> Void
+    /// Tapping the info card opens format quick settings, like
+    /// tapping the recording details in Apple's app.
+    let onOpenFormat: () -> Void
 
     @State private var monitorPanelOpen = false
     @State private var monitorPage = 0
-    @State private var cropEnabled = false
-    @State private var aspectGuidesEnabled = false
-    @State private var selectedAspectRatio = "关闭"
     @State private var batteryPercent: Int?
     @State private var isCharging = false
     @State private var freeBytes: Int64 = 0
@@ -100,7 +100,7 @@ struct PortraitCameraLayout: View {
                     .position(x: previewRect.midX, y: previewRect.midY)
                     .allowsHitTesting(false)
 
-                if camera.monitorTools.contains(.histogram) {
+                if camera.overlaysVisible && camera.monitorTools.contains(.histogram) {
                     HistogramView(model: camera.monitorModel)
                         .frame(width: 152, height: 86)
                         .position(
@@ -205,11 +205,11 @@ struct PortraitCameraLayout: View {
                         peakingEnabled: toolBinding(.peaking),
                         falseColorEnabled: toolBinding(.falseColor),
                         zebraEnabled: toolBinding(.zebra),
-                        cropEnabled: $cropEnabled,
-                        aspectGuidesEnabled: $aspectGuidesEnabled,
+                        cropEnabled: $camera.cropEnabled,
+                        aspectGuidesEnabled: $camera.aspectGuidesEnabled,
                         gridEnabled: $camera.gridEnabled,
                         levelEnabled: $camera.levelEnabled,
-                        selectedAspectRatio: $selectedAspectRatio,
+                        selectedAspectRatio: $camera.selectedAspectRatio,
                         onClose: { closeMonitorPanel() }
                     )
                     .frame(width: min(360, fullSize.width - 24), height: 392)
@@ -390,6 +390,11 @@ struct PortraitCameraLayout: View {
             chromeColor,
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onTapGesture { onOpenFormat() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("录制详情，轻点打开格式设置")
+        .accessibilityValue("\(remainingTimeText)，\(formatSummary)")
     }
 
     private var formatSummary: String {
@@ -462,7 +467,7 @@ struct PortraitCameraLayout: View {
                 Circle()
                     .fill(Color.red)
                     .frame(width: 8, height: 8)
-                Text(recordingTime(at: timeline.date))
+                Text(camera.recordingTimeText(at: timeline.date))
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.white)
@@ -474,20 +479,6 @@ struct PortraitCameraLayout: View {
         .allowsHitTesting(false)
     }
 
-    private func recordingTime(at date: Date) -> String {
-        guard let startedAt = camera.recordingStartedAt else { return "00:00:00:00" }
-        let fps = max(camera.frameRate, 1)
-        let totalFrames = max(0, Int(date.timeIntervalSince(startedAt) * Double(fps)))
-        let totalSeconds = totalFrames / fps
-        let frames = totalFrames % fps
-        return String(
-            format: "%02d:%02d:%02d:%02d",
-            totalSeconds / 3600,
-            (totalSeconds % 3600) / 60,
-            totalSeconds % 60,
-            frames
-        )
-    }
 
     // MARK: - Focal selector (plain number / selected dark circle)
 
@@ -720,56 +711,56 @@ struct PortraitCameraLayout: View {
 
     @ViewBuilder
     private var guideOverlays: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if cropEnabled {
-                    let cropHeight = min(geometry.size.height, geometry.size.width / 2.35)
-                    let maskHeight = max(0, (geometry.size.height - cropHeight) / 2)
-                    VStack(spacing: 0) {
-                        Color.black.opacity(0.34).frame(height: maskHeight)
-                        Spacer(minLength: 0)
-                        Color.black.opacity(0.34).frame(height: maskHeight)
-                    }
-                    Rectangle()
-                        .stroke(.white.opacity(0.58), lineWidth: 1)
-                        .frame(width: geometry.size.width, height: cropHeight)
-                }
-
-                if aspectGuidesEnabled && selectedAspectRatio != "关闭" {
-                    Rectangle()
-                        .stroke(.white.opacity(0.52), lineWidth: 1)
-                        .aspectRatio(selectedAspectRatioValue, contentMode: .fit)
-                        .frame(maxWidth: geometry.size.width - 42, maxHeight: geometry.size.height - 30)
-                }
-
-                if camera.gridEnabled {
-                    Path { path in
-                        let w = geometry.size.width
-                        let h = geometry.size.height
-                        for fraction in [1.0 / 3.0, 2.0 / 3.0] {
-                            path.move(to: CGPoint(x: w * fraction, y: 0))
-                            path.addLine(to: CGPoint(x: w * fraction, y: h))
-                            path.move(to: CGPoint(x: 0, y: h * fraction))
-                            path.addLine(to: CGPoint(x: w, y: h * fraction))
+        // Two-finger tap hides every guide at once without clearing
+        // the individual toggles.
+        if camera.overlaysVisible {
+            GeometryReader { geometry in
+                ZStack {
+                    if camera.cropEnabled {
+                        let cropHeight = min(geometry.size.height, geometry.size.width / 2.35)
+                        let maskHeight = max(0, (geometry.size.height - cropHeight) / 2)
+                        VStack(spacing: 0) {
+                            Color.black.opacity(0.34).frame(height: maskHeight)
+                            Spacer(minLength: 0)
+                            Color.black.opacity(0.34).frame(height: maskHeight)
                         }
+                        Rectangle()
+                            .stroke(.white.opacity(0.58), lineWidth: 1)
+                            .frame(width: geometry.size.width, height: cropHeight)
                     }
-                    .stroke(.white.opacity(0.28), lineWidth: 0.7)
-                }
 
-                if camera.levelEnabled {
-                    HStack(spacing: 5) {
-                        Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
-                        Circle().stroke(.yellow.opacity(0.8), lineWidth: 1).frame(width: 7, height: 7)
-                        Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
+                    if camera.aspectGuidesEnabled && camera.selectedAspectRatio != "关闭" {
+                        Rectangle()
+                            .stroke(.white.opacity(0.52), lineWidth: 1)
+                            .aspectRatio(selectedAspectRatioValue, contentMode: .fit)
+                            .frame(maxWidth: geometry.size.width - 42, maxHeight: geometry.size.height - 30)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+
+                    if camera.gridEnabled {
+                        Path { path in
+                            let w = geometry.size.width
+                            let h = geometry.size.height
+                            for fraction in [1.0 / 3.0, 2.0 / 3.0] {
+                                path.move(to: CGPoint(x: w * fraction, y: 0))
+                                path.addLine(to: CGPoint(x: w * fraction, y: h))
+                                path.move(to: CGPoint(x: 0, y: h * fraction))
+                                path.addLine(to: CGPoint(x: w, y: h * fraction))
+                            }
+                        }
+                        .stroke(.white.opacity(0.28), lineWidth: 0.7)
+                    }
+
+                    if camera.levelEnabled {
+                        LevelIndicatorView(model: camera.levelModel)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    }
                 }
             }
         }
     }
 
     private var selectedAspectRatioValue: CGFloat {
-        switch selectedAspectRatio {
+        switch camera.selectedAspectRatio {
         case "正方形": return 1
         case "4:3": return 4.0 / 3.0
         case "16:9": return 16.0 / 9.0
@@ -807,12 +798,12 @@ struct PortraitCameraLayout: View {
     }
 }
 
-/// Settings sheet opened from the portrait gear button: format / frame
-/// rate / lens plus real codec, color space and stabilization pickers
-/// limited to what the current device and format support.
+/// Settings sheet opened from the portrait gear button, organized
+/// like Apple's three pages: 偏好设置 / 工具 / 音频.
 struct PortraitSettingsView: View {
     @ObservedObject var camera: CameraSession
     @Environment(\.dismiss) private var dismiss
+    @State private var page = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -832,175 +823,27 @@ struct PortraitSettingsView: View {
                     .foregroundStyle(.yellow)
             }
             .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+
+            Picker("设置页面", selection: $page) {
+                Text("偏好设置").tag(0)
+                Text("工具").tag(1)
+                Text("音频").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 20)
             .padding(.bottom, 16)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
-                    settingsCard(title: "拍摄格式") {
-                        settingRow(title: "分辨率") {
-                            Picker("分辨率", selection: Binding(
-                                get: { camera.selectedFormatID },
-                                set: { camera.setCaptureFormat($0) }
-                            )) {
-                                ForEach(camera.formatOptions) { option in
-                                    Text(option.title).tag(option.id)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.white)
-                            .disabled(camera.isRecording || camera.formatOptions.isEmpty)
-                        }
-
-                        rowDivider
-
-                        VStack(alignment: .leading, spacing: 9) {
-                            Text("帧率")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.9))
-                            Picker("帧率", selection: Binding(
-                                get: { camera.frameRate },
-                                set: { camera.setFrameRate($0) }
-                            )) {
-                                ForEach(camera.supportedFrameRates, id: \.self) { fps in
-                                    Text("\(fps)").tag(fps)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .tint(.yellow)
-                            .disabled(camera.isRecording)
-                        }
-                        .padding(.vertical, 6)
+                    switch page {
+                    case 1:
+                        toolsPage
+                    case 2:
+                        audioPage
+                    default:
+                        preferencesPage
                     }
-
-                    if camera.lensOptions.count > 1 {
-                        settingsCard(title: "镜头") {
-                            ForEach(Array(camera.lensOptions.enumerated()), id: \.element.id) { index, lens in
-                                if index > 0 { rowDivider }
-                                Button {
-                                    camera.switchRearLens(lens.id)
-                                } label: {
-                                    HStack {
-                                        Text(lens.title)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundStyle(.white.opacity(0.92))
-                                        Spacer()
-                                        if camera.selectedLensID == lens.id {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 13, weight: .bold))
-                                                .foregroundStyle(.yellow)
-                                        }
-                                    }
-                                    .frame(minHeight: 40)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(camera.isRecording)
-                            }
-                        }
-                    }
-
-                    settingsCard(title: "录制") {
-                        settingRow(title: "编码") {
-                            Picker("编码", selection: Binding(
-                                get: { camera.codec },
-                                set: { camera.setCodec($0) }
-                            )) {
-                                ForEach(camera.availableCodecs) { codec in
-                                    Text(codec.title).tag(codec)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.white)
-                            .disabled(camera.isRecording)
-                        }
-                        rowDivider
-                        settingRow(title: "色彩空间") {
-                            Picker("色彩空间", selection: Binding(
-                                get: { camera.colorSpace },
-                                set: { camera.setColorSpace($0) }
-                            )) {
-                                ForEach(camera.availableColorSpaces) { space in
-                                    Text(space.title).tag(space)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.white)
-                            .disabled(camera.isRecording)
-                        }
-                        rowDivider
-                        settingRow(title: "防抖") {
-                            Picker("防抖", selection: Binding(
-                                get: { camera.stabilization },
-                                set: { camera.setStabilization($0) }
-                            )) {
-                                ForEach(camera.availableStabilizationModes) { mode in
-                                    Text(mode.title).tag(mode)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.white)
-                            .disabled(camera.isRecording)
-                        }
-                        if camera.stabilization.cropsFrame {
-                            Text("电影防抖会裁切画面边缘，视角略变窄。")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.white.opacity(0.48))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 6)
-                        }
-                    }
-
-                    settingsCard(title: "通用") {
-                        settingRow(title: "方向锁定") {
-                            Picker("方向锁定", selection: Binding(
-                                get: { camera.orientationLock },
-                                set: { camera.setOrientationLock($0) }
-                            )) {
-                                ForEach(CameraOrientationLock.allCases) { lock in
-                                    Text(lock.title).tag(lock)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.white)
-                        }
-                        rowDivider
-                        settingRow(title: "镜像前置摄像头") {
-                            Toggle("", isOn: Binding(
-                                get: { camera.mirrorFrontCamera },
-                                set: { camera.setMirrorFrontCamera($0) }
-                            ))
-                            .labelsHidden()
-                            .tint(.yellow)
-                            .disabled(camera.isRecording)
-                        }
-                    }
-
-                    settingsCard(title: "音频") {
-                        settingRow(title: "音频输入") {
-                            Picker("音频输入", selection: Binding(
-                                get: { camera.selectedAudioInputUID },
-                                set: { camera.setAudioInput(uid: $0) }
-                            )) {
-                                Text("自动").tag(String?.none)
-                                ForEach(camera.audioInputs) { input in
-                                    Text(input.name).tag(String?.some(input.id))
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.white)
-                            .disabled(camera.isRecording)
-                        }
-                        Text("当前输入：\(camera.currentAudioInputName)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.48))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                    }
-
-                    Text(recordingSettingsNote)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
@@ -1010,6 +853,287 @@ struct PortraitSettingsView: View {
         .background(Color(red: 0.035, green: 0.035, blue: 0.04))
         .preferredColorScheme(.dark)
         .onAppear { camera.refreshAudioInputs() }
+    }
+
+    // MARK: - 偏好设置
+
+    @ViewBuilder
+    private var preferencesPage: some View {
+        FormatSettingsCard(camera: camera)
+
+        if camera.lensOptions.count > 1 {
+            SettingsCard(title: "镜头") {
+                ForEach(Array(camera.lensOptions.enumerated()), id: \.element.id) { index, lens in
+                    if index > 0 { SettingsRowDivider() }
+                    Button {
+                        camera.switchRearLens(lens.id)
+                    } label: {
+                        HStack {
+                            Text(lens.title)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.92))
+                            Spacer()
+                            if camera.selectedLensID == lens.id {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(.yellow)
+                            }
+                        }
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(camera.isRecording)
+                }
+            }
+        }
+
+        SettingsCard(title: "通用") {
+            SettingsRow(title: "方向锁定") {
+                Picker("方向锁定", selection: Binding(
+                    get: { camera.orientationLock },
+                    set: { camera.setOrientationLock($0) }
+                )) {
+                    ForEach(CameraOrientationLock.allCases) { lock in
+                        Text(lock.title).tag(lock)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "镜像前置摄像头") {
+                Toggle("", isOn: Binding(
+                    get: { camera.mirrorFrontCamera },
+                    set: { camera.setMirrorFrontCamera($0) }
+                ))
+                .labelsHidden()
+                .tint(.yellow)
+                .disabled(camera.isRecording)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "时间码显示") {
+                Picker("时间码显示", selection: Binding(
+                    get: { camera.timecodeMode },
+                    set: { camera.setTimecodeMode($0) }
+                )) {
+                    ForEach(CameraTimecodeMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+            }
+        }
+
+        SettingsCard(title: "帮助") {
+            Link(destination: URL(string: "https://support.apple.com/guide/final-cut-camera/welcome/ios")!) {
+                HStack {
+                    Text("官方使用手册（参考）")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                    Spacer()
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+                .frame(minHeight: 42)
+                .contentShape(Rectangle())
+            }
+        }
+
+        Text(recordingSettingsNote)
+            .font(.system(size: 12))
+            .foregroundStyle(.white.opacity(0.48))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: - 工具
+
+    @ViewBuilder
+    private var toolsPage: some View {
+        SettingsCard(title: "构图") {
+            SettingsRow(title: "网格叠层") {
+                Toggle("", isOn: $camera.gridEnabled)
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "水平仪") {
+                Toggle("", isOn: $camera.levelEnabled)
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "宽高比参考线") {
+                Picker("宽高比参考线", selection: Binding(
+                    get: { camera.aspectGuidesEnabled ? camera.selectedAspectRatio : "关闭" },
+                    set: { ratio in
+                        camera.selectedAspectRatio = ratio
+                        camera.aspectGuidesEnabled = ratio != "关闭"
+                    }
+                )) {
+                    Text("关闭").tag("关闭")
+                    Text("正方形").tag("正方形")
+                    Text("4:3").tag("4:3")
+                    Text("16:9").tag("16:9")
+                    Text("2.35:1").tag("2.35:1")
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "裁剪参考线") {
+                Toggle("", isOn: $camera.cropEnabled)
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+        }
+
+        SettingsCard(title: "曝光与对焦") {
+            SettingsRow(title: "峰值对焦") {
+                Toggle("", isOn: toolBinding(.peaking))
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("峰值灵敏度")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Spacer()
+                    Text("\(Int((camera.peakingSensitivity * 100).rounded()))")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                Slider(
+                    value: Binding(
+                        get: { camera.peakingSensitivity },
+                        set: { camera.setPeakingSensitivity($0) }
+                    ),
+                    in: 0...1
+                )
+                .tint(.yellow)
+            }
+            .padding(.vertical, 6)
+
+            SettingsRowDivider()
+            SettingsRow(title: "过曝指示（斑马纹）") {
+                Toggle("", isOn: toolBinding(.zebra))
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("斑马阈值")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Spacer()
+                    Text("\(Int((camera.zebraThreshold * 100).rounded())) IRE")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                Slider(
+                    value: Binding(
+                        get: { camera.zebraThreshold },
+                        set: { camera.setZebraThreshold($0) }
+                    ),
+                    in: 0.70...1.0
+                )
+                .tint(.yellow)
+            }
+            .padding(.vertical, 6)
+
+            SettingsRowDivider()
+            SettingsRow(title: "假彩色") {
+                Toggle("", isOn: toolBinding(.falseColor))
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "直方图") {
+                Toggle("", isOn: toolBinding(.histogram))
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+        }
+
+        Text("双指轻点取景画面可临时隐藏全部监视叠层，再次双指轻点恢复，开关状态保持不变。")
+            .font(.system(size: 12))
+            .foregroundStyle(.white.opacity(0.48))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: - 音频
+
+    @ViewBuilder
+    private var audioPage: some View {
+        SettingsCard(title: "音频输入") {
+            SettingsRow(title: "输入源") {
+                Picker("输入源", selection: Binding(
+                    get: { camera.selectedAudioInputUID },
+                    set: { camera.setAudioInput(uid: $0) }
+                )) {
+                    Text("自动").tag(String?.none)
+                    ForEach(camera.audioInputs) { input in
+                        Text(input.name).tag(String?.some(input.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+                .disabled(camera.isRecording)
+            }
+            Text("当前输入：\(camera.currentAudioInputName)")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.48))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+        }
+
+        SettingsCard(title: "电平") {
+            VStack(alignment: .leading, spacing: 10) {
+                audioMeterRow(label: "L", index: 0)
+                audioMeterRow(label: "R", index: 1)
+                Text(camera.isRecording ? "正在监测麦克风输入" : "开始录制后显示实时电平")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func audioMeterRow(label: String, index: Int) -> some View {
+        let level = camera.audioLevels.indices.contains(index) ? camera.audioLevels[index] : 0
+        let peak = camera.audioPeaks.indices.contains(index) ? camera.audioPeaks[index] : 0
+        return HStack(spacing: 10) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.62))
+                .frame(width: 14)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.14))
+                    Capsule()
+                        .fill(level > 0.88 ? Color.red : (level > 0.68 ? Color.yellow : Color.green))
+                        .frame(width: max(3, geometry.size.width * level))
+                    Rectangle()
+                        .fill(.white.opacity(0.9))
+                        .frame(width: 2, height: 12)
+                        .offset(x: min(max(peak, 0), 1) * max(0, geometry.size.width - 2))
+                }
+            }
+            .frame(height: 8)
+        }
+    }
+
+    private func toolBinding(_ tool: MonitorTools) -> Binding<Bool> {
+        Binding(
+            get: { camera.monitorTools.contains(tool) },
+            set: { camera.setMonitorTool(tool, enabled: $0) }
+        )
     }
 
     /// Honest availability note: options the hardware cannot do (ProRes,
@@ -1027,17 +1151,146 @@ struct PortraitSettingsView: View {
         }
         return notes.joined(separator: "；") + "。HDR 需要 HEVC 编码，选择 H.264 时色彩空间自动切回 SDR。"
     }
+}
 
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(.white.opacity(0.1))
-            .frame(height: 1)
+/// Format quick panel opened by tapping the info card, like tapping
+/// the recording details in Apple's app: codec / resolution / frame
+/// rate / color space / stabilization, same state as settings.
+struct FormatQuickSettingsView: View {
+    @ObservedObject var camera: CameraSession
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(.white.opacity(0.32))
+                .frame(width: 36, height: 5)
+                .padding(.top, 10)
+                .padding(.bottom, 14)
+
+            HStack {
+                Text("录制格式")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button("完成") { dismiss() }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.yellow)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                FormatSettingsCard(camera: camera)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 30)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(red: 0.035, green: 0.035, blue: 0.04))
+        .preferredColorScheme(.dark)
     }
+}
 
-    private func settingsCard<Content: View>(
-        title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
+/// Shared format card: resolution / frame rate / codec / color space /
+/// stabilization, limited to what the device and format support.
+private struct FormatSettingsCard: View {
+    @ObservedObject var camera: CameraSession
+
+    var body: some View {
+        SettingsCard(title: "拍摄格式") {
+            SettingsRow(title: "分辨率") {
+                Picker("分辨率", selection: Binding(
+                    get: { camera.selectedFormatID },
+                    set: { camera.setCaptureFormat($0) }
+                )) {
+                    ForEach(camera.formatOptions) { option in
+                        Text(option.title).tag(option.id)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+                .disabled(camera.isRecording || camera.formatOptions.isEmpty)
+            }
+
+            SettingsRowDivider()
+
+            VStack(alignment: .leading, spacing: 9) {
+                Text("帧率")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                Picker("帧率", selection: Binding(
+                    get: { camera.frameRate },
+                    set: { camera.setFrameRate($0) }
+                )) {
+                    ForEach(camera.supportedFrameRates, id: \.self) { fps in
+                        Text("\(fps)").tag(fps)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .tint(.yellow)
+                .disabled(camera.isRecording)
+            }
+            .padding(.vertical, 6)
+
+            SettingsRowDivider()
+            SettingsRow(title: "编码") {
+                Picker("编码", selection: Binding(
+                    get: { camera.codec },
+                    set: { camera.setCodec($0) }
+                )) {
+                    ForEach(camera.availableCodecs) { codec in
+                        Text(codec.title).tag(codec)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+                .disabled(camera.isRecording)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "色彩空间") {
+                Picker("色彩空间", selection: Binding(
+                    get: { camera.colorSpace },
+                    set: { camera.setColorSpace($0) }
+                )) {
+                    ForEach(camera.availableColorSpaces) { space in
+                        Text(space.title).tag(space)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+                .disabled(camera.isRecording)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "防抖") {
+                Picker("防抖", selection: Binding(
+                    get: { camera.stabilization },
+                    set: { camera.setStabilization($0) }
+                )) {
+                    ForEach(camera.availableStabilizationModes) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(.white)
+                .disabled(camera.isRecording)
+            }
+            if camera.stabilization.cropsFrame {
+                Text("电影防抖会裁切画面边缘，视角略变窄。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.48))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+            }
+        }
+    }
+}
+
+private struct SettingsCard<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
@@ -1053,11 +1306,21 @@ struct PortraitSettingsView: View {
             )
         }
     }
+}
 
-    private func settingRow<Value: View>(
-        title: String,
-        @ViewBuilder value: () -> Value
-    ) -> some View {
+private struct SettingsRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(.white.opacity(0.1))
+            .frame(height: 1)
+    }
+}
+
+private struct SettingsRow<Value: View>: View {
+    let title: String
+    @ViewBuilder let value: () -> Value
+
+    var body: some View {
         HStack {
             Text(title)
                 .font(.system(size: 14, weight: .medium))

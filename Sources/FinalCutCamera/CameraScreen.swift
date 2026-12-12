@@ -5,6 +5,7 @@ private enum CameraSheet: String, Identifiable {
     case controls
     case media
     case settings
+    case format
     var id: String { rawValue }
 }
 
@@ -83,6 +84,7 @@ struct CameraScreen: View {
                             showReticle(at: layerPoint, in: previewRect, isLandscape: isLandscape)
                             camera.lockAEAF(at: devicePoint)
                         },
+                        onTwoFingerTap: { camera.toggleOverlaysVisibility() },
                         onRotationAngleChange: { camera.setMonitorRotationAngle($0) }
                     )
                         .frame(
@@ -139,7 +141,7 @@ struct CameraScreen: View {
                     // zebra / false color align with the preview content.
                     // Landscape draws it inside its viewfinder instead; the
                     // histogram is positioned by each layout.
-                    if !isLandscape && camera.monitorTools.needsOverlayImage {
+                    if !isLandscape && camera.overlaysVisible && camera.monitorTools.needsOverlayImage {
                         MonitorOverlayView(model: camera.monitorModel)
                             .frame(
                                 width: portraitPreviewRect.width,
@@ -178,6 +180,9 @@ struct CameraScreen: View {
                             },
                             onOpenSettings: {
                                 activeSheet = .settings
+                            },
+                            onOpenFormat: {
+                                activeSheet = .format
                             }
                         )
                         .zIndex(1)
@@ -238,12 +243,17 @@ struct CameraScreen: View {
                     .presentationCornerRadius(24)
             case .media:
                 MediaLibraryView(camera: camera)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(24)
             case .settings:
                 PortraitSettingsView(camera: camera)
                     .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(24)
+            case .format:
+                FormatQuickSettingsView(camera: camera)
+                    .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(24)
             }

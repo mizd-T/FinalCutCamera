@@ -55,6 +55,9 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
 
     private let lock = NSLock()
     private var tools: MonitorTools = []
+    /// Edge threshold derived from sensitivity; lower = more peaking.
+    private var peakingThreshold: Float = 0.09
+    private var zebraThreshold: Float = 0.95
 
     // Video-queue confined state.
     private var lastOverlayTime: TimeInterval = 0
@@ -91,6 +94,20 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
                 model.overlayImage = nil
             }
         }
+    }
+
+    /// Sensitivity 0...1 maps to an edge threshold of 0.20...0.03;
+    /// the 0.65 default reproduces the original fixed 0.09 threshold.
+    func setPeakingSensitivity(_ sensitivity: Double) {
+        lock.lock()
+        peakingThreshold = Float(0.20 - min(max(sensitivity, 0), 1) * 0.17)
+        lock.unlock()
+    }
+
+    func setZebraThreshold(_ threshold: Double) {
+        lock.lock()
+        zebraThreshold = Float(min(max(threshold, 0.70), 1))
+        lock.unlock()
     }
 
     private func currentTools() -> MonitorTools {
@@ -139,6 +156,11 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             ? frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             : frame
 
+        lock.lock()
+        let peakingThreshold = self.peakingThreshold
+        let zebraThreshold = self.zebraThreshold
+        lock.unlock()
+
         guard let output = kernel.apply(
             extent: scaled.extent,
             roiCallback: { _, rect in rect.insetBy(dx: -4, dy: -4) },
@@ -147,7 +169,9 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
                 Float(tools.contains(.peaking) ? 1 : 0),
                 Float(tools.contains(.zebra) ? 1 : 0),
                 Float(tools.contains(.falseColor) ? 1 : 0),
-                zebraPhase
+                zebraPhase,
+                peakingThreshold,
+                zebraThreshold
             ]
         ) else { return }
 
@@ -251,7 +275,7 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         return c;
     }
 
-    kernel vec4 monitorTools(sampler src, float peaking, float zebra, float falseColor, float phase) {
+    kernel vec4 monitorTools(sampler src, float peaking, float zebra, float falseColor, float phase, float peakingThreshold, float zebraThreshold) {
         vec2 coord = samplerCoord(src);
         vec4 color = sample(src, coord);
         float luma = monitorLuma(color.rgb);
@@ -261,7 +285,7 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             result = vec4(falseColorPalette(luma), 1.0);
         }
 
-        if (zebra > 0.5 && luma > 0.95) {
+        if (zebra > 0.5 && luma > zebraThreshold) {
             // Apple-style overexposure warning: red diagonal hash stripes
             // over clipped highlights, transparent between stripes so the
             // underlying image still shows through.
@@ -277,7 +301,7 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(-2.0, 0.0)).rgb)));
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, 2.0)).rgb)));
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, -2.0)).rgb)));
-            if (edge > 0.09) {
+            if (edge > peakingThreshold) {
                 // Apple-style focus peaking: lime green outline.
                 result = vec4(0.45, 1.0, 0.10, 1.0);
             }
