@@ -430,15 +430,12 @@ struct LandscapeCameraLayout: View {
 
     private var formatSummary: String {
         let resolution: String
-        let hdr: Bool
         if let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) {
             resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
-            hdr = option.supportsHDR
         } else {
             resolution = "视频"
-            hdr = false
         }
-        return "\(resolution) · \(camera.frameRate) fps" + (hdr ? " · HDR" : "")
+        return "\(resolution) · \(camera.frameRate) · \(camera.codec.title) · \(camera.colorSpace.title)"
     }
 
     private var lensSelector: some View {

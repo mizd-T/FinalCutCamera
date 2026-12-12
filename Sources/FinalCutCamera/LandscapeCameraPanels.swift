@@ -451,6 +451,7 @@ struct LandscapeControlsPanel: View {
             }
 
         case .format:
+            VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("分辨率")
@@ -485,6 +486,63 @@ struct LandscapeControlsPanel: View {
                     .disabled(camera.isRecording)
                 }
                 Spacer(minLength: 0)
+            }
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("编码")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("编码", selection: Binding(
+                        get: { camera.codec },
+                        set: { camera.setCodec($0) }
+                    )) {
+                        ForEach(camera.availableCodecs) { codec in
+                            Text(codec.title).tag(codec)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .disabled(camera.isRecording)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("色彩空间")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("色彩空间", selection: Binding(
+                        get: { camera.colorSpace },
+                        set: { camera.setColorSpace($0) }
+                    )) {
+                        ForEach(camera.availableColorSpaces) { space in
+                            Text(space.title).tag(space)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .disabled(camera.isRecording)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("防抖")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("防抖", selection: Binding(
+                        get: { camera.stabilization },
+                        set: { camera.setStabilization($0) }
+                    )) {
+                        ForEach(camera.availableStabilizationModes) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .disabled(camera.isRecording)
+                }
+                Spacer(minLength: 0)
+            }
+            if camera.stabilization.cropsFrame {
+                Text("电影防抖会裁切画面边缘。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)

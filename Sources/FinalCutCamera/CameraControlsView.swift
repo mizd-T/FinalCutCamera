@@ -216,7 +216,65 @@ struct CameraControlsView: View {
                 .pickerStyle(.segmented)
                 .tint(.yellow)
                 .disabled(camera.isRecording)
-                helperText("这里只显示当前摄像头和所选格式实际支持的分辨率与帧率。")
+
+                Rectangle()
+                    .fill(.white.opacity(0.1))
+                    .frame(height: 1)
+
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("编码")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.62))
+                        Picker("编码", selection: Binding(
+                            get: { camera.codec },
+                            set: { camera.setCodec($0) }
+                        )) {
+                            ForEach(camera.availableCodecs) { codec in
+                                Text(codec.title).tag(codec)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+                        .disabled(camera.isRecording)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("色彩空间")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.62))
+                        Picker("色彩空间", selection: Binding(
+                            get: { camera.colorSpace },
+                            set: { camera.setColorSpace($0) }
+                        )) {
+                            ForEach(camera.availableColorSpaces) { space in
+                                Text(space.title).tag(space)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+                        .disabled(camera.isRecording)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("防抖")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.62))
+                        Picker("防抖", selection: Binding(
+                            get: { camera.stabilization },
+                            set: { camera.setStabilization($0) }
+                        )) {
+                            ForEach(camera.availableStabilizationModes) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+                        .disabled(camera.isRecording)
+                    }
+                    Spacer(minLength: 0)
+                }
+                helperText(camera.stabilization.cropsFrame
+                    ? "电影防抖会裁切画面边缘。HDR 需要 HEVC 编码；这里只显示当前设备与格式实际支持的选项。"
+                    : "这里只显示当前设备与格式实际支持的选项；HDR 需要 HEVC 编码。")
             }
             .padding(16)
             .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))

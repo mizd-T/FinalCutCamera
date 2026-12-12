@@ -28,6 +28,78 @@ enum CameraFocusMode: String, CaseIterable, Identifiable {
     var title: String { self == .automatic ? "自动" : "手动" }
 }
 
+enum CameraCodec: String, CaseIterable, Identifiable {
+    case hevc
+    case h264
+    case proRes
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hevc: return "HEVC"
+        case .h264: return "H.264"
+        case .proRes: return "ProRes"
+        }
+    }
+    var avCodecType: AVVideoCodecType {
+        switch self {
+        case .hevc: return .hevc
+        case .h264: return .h264
+        case .proRes: return .proRes422HQ
+        }
+    }
+    /// Rough bitrate relative to HEVC, for remaining-time estimates.
+    var bitrateMultiplier: Double {
+        switch self {
+        case .hevc: return 1
+        case .h264: return 1.6
+        case .proRes: return 12
+        }
+    }
+}
+
+enum CameraColorSpace: String, CaseIterable, Identifiable {
+    case sdr
+    case hdr
+    case log
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .sdr: return "SDR"
+        case .hdr: return "HDR"
+        case .log: return "Log"
+        }
+    }
+}
+
+enum CameraStabilization: String, CaseIterable, Identifiable {
+    case off
+    case standard
+    case cinematic
+    case cinematicExtended
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "关闭"
+        case .standard: return "标准"
+        case .cinematic: return "电影"
+        case .cinematicExtended: return "电影增强"
+        }
+    }
+    var avMode: AVCaptureVideoStabilizationMode {
+        switch self {
+        case .off: return .off
+        case .standard: return .standard
+        case .cinematic: return .cinematic
+        case .cinematicExtended: return .cinematicExtended
+        }
+    }
+    /// Cinematic modes crop the edges of the frame to stabilize.
+    var cropsFrame: Bool { self == .cinematic || self == .cinematicExtended }
+}
+
 struct CameraLensOption: Identifiable, Hashable {
     let id: String
     let title: String
@@ -87,6 +159,14 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var selectedFormatID: Int = 0
     @Published private(set) var lensOptions: [CameraLensOption] = []
     @Published private(set) var selectedLensID = "wide"
+    @Published private(set) var codec: CameraCodec = .hevc
+    @Published private(set) var colorSpace: CameraColorSpace = .sdr
+    @Published private(set) var stabilization: CameraStabilization = .standard
+    /// Options the current device / format / output actually support.
+    /// ProRes and Log simply never appear on hardware without them.
+    @Published private(set) var availableCodecs: [CameraCodec] = [.hevc, .h264]
+    @Published private(set) var availableColorSpaces: [CameraColorSpace] = [.sdr]
+    @Published private(set) var availableStabilizationModes: [CameraStabilization] = [.off, .standard]
     @Published private(set) var monitorTools: MonitorTools = []
     /// Pure-SwiftUI guide overlays, shared by portrait and landscape so
     /// they survive rotation like the frame-processed monitor tools.
@@ -118,6 +198,16 @@ final class CameraSession: NSObject, ObservableObject {
     private var focusIsManual = false
     private var notificationObservers: [NSObjectProtocol] = []
     private var thumbnailSourceURL: URL?
+    /// Session-queue confined mirrors of the published recording settings.
+    private var currentCodec: CameraCodec = .hevc
+    private var currentColorSpace: CameraColorSpace = .sdr
+    private var currentStabilization: CameraStabilization = .standard
+
+    private enum DefaultsKey {
+        static let codec = "recording.codec"
+        static let colorSpace = "recording.colorSpace"
+        static let stabilization = "recording.stabilization"
+    }
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
         self?.finishRecording(at: url, error: error)
@@ -129,6 +219,24 @@ final class CameraSession: NSObject, ObservableObject {
     }
 
     override init() {
+        // Restore persisted recording settings; applyRecordingSettings
+        // validates them against the real device once configured.
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: DefaultsKey.codec),
+           let restored = CameraCodec(rawValue: raw) {
+            currentCodec = restored
+            codec = restored
+        }
+        if let raw = defaults.string(forKey: DefaultsKey.colorSpace),
+           let restored = CameraColorSpace(rawValue: raw) {
+            currentColorSpace = restored
+            colorSpace = restored
+        }
+        if let raw = defaults.string(forKey: DefaultsKey.stabilization),
+           let restored = CameraStabilization(rawValue: raw) {
+            currentStabilization = restored
+            stabilization = restored
+        }
         super.init()
         let center = NotificationCenter.default
         notificationObservers.append(
@@ -279,6 +387,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.session.commitConfiguration()
             self.updateMonitorConnection()
             self.applyDefaultFrameRate(to: device)
+            self.applyRecordingSettings()
             if nextPosition == .back {
                 self.refreshRearLensOptions(activeDevice: device)
             } else {
@@ -327,6 +436,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.session.commitConfiguration()
             self.updateMonitorConnection()
             self.applyDefaultFrameRate(to: device)
+            self.applyRecordingSettings()
             self.publishDeviceSnapshot(device)
             DispatchQueue.main.async {
                 self.selectedLensID = lensID
@@ -654,6 +764,8 @@ final class CameraSession: NSObject, ObservableObject {
             } catch {
                 self.publishStatus("切换拍摄格式失败：\(error.localizedDescription)")
             }
+            // New format may change supported color spaces / stabilization.
+            self.applyRecordingSettings()
         }
     }
 
@@ -682,6 +794,7 @@ final class CameraSession: NSObject, ObservableObject {
             } catch {
                 self.publishStatus("帧率设置失败：\(error.localizedDescription)")
             }
+            self.applyRecordingSettings()
         }
     }
 
@@ -698,6 +811,159 @@ final class CameraSession: NSObject, ObservableObject {
             } catch {
                 self.publishStatus("变焦调整失败：\(error.localizedDescription)")
             }
+        }
+    }
+
+    // MARK: - Recording settings (codec / color space / stabilization)
+
+    func setCodec(_ newCodec: CameraCodec) {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.movieOutput.isRecording else { return }
+            self.currentCodec = newCodec
+            // Most-recent-choice-wins: H.264 cannot carry HDR/Log, so
+            // picking it drops the color space back to SDR.
+            if newCodec == .h264 && self.currentColorSpace != .sdr {
+                self.currentColorSpace = .sdr
+                self.publishStatus("H.264 不支持 HDR/Log，色彩空间已切换为 SDR。")
+            }
+            self.applyRecordingSettings()
+        }
+    }
+
+    func setColorSpace(_ newColorSpace: CameraColorSpace) {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.movieOutput.isRecording else { return }
+            self.currentColorSpace = newColorSpace
+            // Most-recent-choice-wins: HDR/Log need HEVC (or ProRes), so
+            // picking them while on H.264 switches the codec to HEVC.
+            if newColorSpace != .sdr && self.currentCodec == .h264 {
+                self.currentCodec = .hevc
+                self.publishStatus("HDR/Log 需要 HEVC 编码，已自动切换。")
+            }
+            self.applyRecordingSettings()
+        }
+    }
+
+    func setStabilization(_ newMode: CameraStabilization) {
+        sessionQueue.async { [weak self] in
+            guard let self, !self.movieOutput.isRecording else { return }
+            self.currentStabilization = newMode
+            self.applyRecordingSettings()
+        }
+    }
+
+    /// Session-queue only. Validates the desired codec / color space /
+    /// stabilization against what the current device, format and movie
+    /// output really support, falls back honestly when a choice became
+    /// unavailable (format or camera change), applies everything, then
+    /// publishes state + availability and persists the resolved choices.
+    private func applyRecordingSettings() {
+        guard isConfigured, let device = activeDevice,
+              let connection = movieOutput.connection(with: .video) else { return }
+        let format = device.activeFormat
+
+        // Codec availability comes from the movie output itself; ProRes
+        // only appears on hardware that can record it.
+        let outputCodecs = movieOutput.availableVideoCodecTypes
+        var codecs = CameraCodec.allCases.filter { outputCodecs.contains($0.avCodecType) }
+        if codecs.isEmpty { codecs = [.hevc] }
+        if !codecs.contains(currentCodec) {
+            currentCodec = codecs.contains(.hevc) ? .hevc : codecs[0]
+            publishStatus("当前格式不支持所选编码，已切换为 \(currentCodec.title)。")
+        }
+
+        // Color spaces the active format can capture. P3 counts as SDR.
+        let supportedSpaces = format.supportedColorSpaces
+        var spaces: [CameraColorSpace] = []
+        if supportedSpaces.contains(.sRGB) || supportedSpaces.contains(.P3_D65) {
+            spaces.append(.sdr)
+        }
+        if supportedSpaces.contains(.HLG_BT2020) {
+            spaces.append(.hdr)
+        }
+        if supportedSpaces.contains(.appleLog) {
+            spaces.append(.log)
+        }
+        if spaces.isEmpty { spaces = [.sdr] }
+        if !spaces.contains(currentColorSpace) {
+            currentColorSpace = spaces.contains(.sdr) ? .sdr : spaces[0]
+            publishStatus("当前格式不支持所选色彩空间，已切换为 \(currentColorSpace.title)。")
+        }
+        // Conflict left over from a format/camera change: keep the color
+        // space and move the codec if possible, otherwise drop to SDR.
+        if currentCodec == .h264 && currentColorSpace != .sdr {
+            if codecs.contains(.hevc) {
+                currentCodec = .hevc
+            } else {
+                currentColorSpace = .sdr
+            }
+        }
+
+        // Stabilization modes the connection + format support. Off is
+        // always available.
+        var modes: [CameraStabilization] = [.off]
+        if connection.isVideoStabilizationSupported {
+            for mode in [CameraStabilization.standard, .cinematic, .cinematicExtended] {
+                if format.isVideoStabilizationModeSupported(mode.avMode) {
+                    modes.append(mode)
+                }
+            }
+        }
+        if !modes.contains(currentStabilization) {
+            currentStabilization = modes.contains(.standard) ? .standard : .off
+            publishStatus("当前格式不支持所选防抖模式，已切换为\(currentStabilization.title)。")
+        }
+
+        // Apply color space on the device.
+        let targetSpace: AVCaptureColorSpace
+        switch currentColorSpace {
+        case .sdr:
+            targetSpace = supportedSpaces.contains(.sRGB) ? .sRGB : .P3_D65
+        case .hdr:
+            targetSpace = .HLG_BT2020
+        case .log:
+            targetSpace = .appleLog
+        }
+        do {
+            try device.lockForConfiguration()
+            if device.activeColorSpace != targetSpace {
+                device.activeColorSpace = targetSpace
+            }
+            if format.isVideoHDRSupported {
+                device.automaticallyAdjustsVideoHDREnabled = false
+                device.isVideoHDREnabled = currentColorSpace == .hdr
+            }
+            device.unlockForConfiguration()
+        } catch {
+            publishStatus("色彩空间设置失败：\(error.localizedDescription)")
+        }
+
+        // Apply codec + stabilization on the movie output connection.
+        // Output settings must not change mid-recording; the setters and
+        // format/camera switches are already blocked while recording, and
+        // startRecording re-applies before capture begins.
+        if !movieOutput.isRecording {
+            movieOutput.setOutputSettings(
+                [AVVideoCodecKey: currentCodec.avCodecType],
+                for: connection
+            )
+            connection.preferredVideoStabilizationMode = currentStabilization.avMode
+        }
+
+        let resolvedCodec = currentCodec
+        let resolvedColorSpace = currentColorSpace
+        let resolvedStabilization = currentStabilization
+        let defaults = UserDefaults.standard
+        defaults.set(resolvedCodec.rawValue, forKey: DefaultsKey.codec)
+        defaults.set(resolvedColorSpace.rawValue, forKey: DefaultsKey.colorSpace)
+        defaults.set(resolvedStabilization.rawValue, forKey: DefaultsKey.stabilization)
+        DispatchQueue.main.async {
+            self.codec = resolvedCodec
+            self.colorSpace = resolvedColorSpace
+            self.stabilization = resolvedStabilization
+            self.availableCodecs = codecs
+            self.availableColorSpaces = spaces
+            self.availableStabilizationModes = modes
         }
     }
 
@@ -777,6 +1043,7 @@ final class CameraSession: NSObject, ObservableObject {
             if microphoneGranted {
                 self.addMicrophoneInputIfNeeded()
             }
+            self.applyRecordingSettings()
 
             do {
                 try AVAudioSession.sharedInstance().setCategory(
@@ -868,6 +1135,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.session.commitConfiguration()
             self.applyDefaultFrameRate(to: device)
             self.isConfigured = true
+            self.applyRecordingSettings()
             self.session.startRunning()
 
             DispatchQueue.main.async {

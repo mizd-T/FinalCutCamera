@@ -269,13 +269,12 @@ struct PortraitCameraLayout: View {
     }
 
     private var formatSummary: String {
+        let codecAndColor = "\(camera.codec.title) · \(camera.colorSpace.title)"
         guard let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) else {
-            return "\(camera.frameRate) · HEVC"
+            return "\(camera.frameRate) · \(codecAndColor)"
         }
         let resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
-        // Codec selection arrives in stage 3; recordings are HEVC today, and
-        // HDR reflects whether the active format supports it.
-        return "\(resolution) · \(camera.frameRate) · HEVC" + (option.supportsHDR ? " · HDR" : " · SDR")
+        return "\(resolution) · \(camera.frameRate) · \(codecAndColor)"
     }
 
     private var batterySymbol: String {
@@ -291,14 +290,16 @@ struct PortraitCameraLayout: View {
     }
 
     /// Estimated remaining recording time from free space and a bitrate
-    /// model for the current format (≈0.18 bits/pixel/frame HEVC, +15% HDR).
+    /// model for the current format (≈0.18 bits/pixel/frame HEVC,
+    /// ×1.6 H.264, ×12 ProRes, +15% when recording HDR).
     private var remainingTimeText: String {
         guard freeBytes > 0 else { return "—" }
         let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID })
         let width = Double(option?.width ?? 3840)
         let height = Double(option?.height ?? 2160)
         var bitrate = width * height * Double(max(camera.frameRate, 1)) * 0.18
-        if option?.supportsHDR == true { bitrate *= 1.15 }
+        bitrate *= camera.codec.bitrateMultiplier
+        if camera.colorSpace == .hdr { bitrate *= 1.15 }
         guard bitrate > 0 else { return "—" }
 
         let totalSeconds = Double(freeBytes) * 8 / bitrate
@@ -671,9 +672,9 @@ struct PortraitCameraLayout: View {
     }
 }
 
-/// Settings sheet opened from the portrait gear button. Format / frame rate /
-/// lens choices are live today; codec, color space and stabilization land
-/// in stage 3 and are shown as their current fixed values.
+/// Settings sheet opened from the portrait gear button: format / frame
+/// rate / lens plus real codec, color space and stabilization pickers
+/// limited to what the current device and format support.
 struct PortraitSettingsView: View {
     @ObservedObject var camera: CameraSession
     @Environment(\.dismiss) private var dismiss
@@ -765,25 +766,56 @@ struct PortraitSettingsView: View {
 
                     settingsCard(title: "录制") {
                         settingRow(title: "编码") {
-                            Text("HEVC")
-                                .font(.system(size: 14, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.55))
+                            Picker("编码", selection: Binding(
+                                get: { camera.codec },
+                                set: { camera.setCodec($0) }
+                            )) {
+                                ForEach(camera.availableCodecs) { codec in
+                                    Text(codec.title).tag(codec)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.white)
+                            .disabled(camera.isRecording)
                         }
                         rowDivider
                         settingRow(title: "色彩空间") {
-                            Text(colorSpaceText)
-                                .font(.system(size: 14, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.55))
+                            Picker("色彩空间", selection: Binding(
+                                get: { camera.colorSpace },
+                                set: { camera.setColorSpace($0) }
+                            )) {
+                                ForEach(camera.availableColorSpaces) { space in
+                                    Text(space.title).tag(space)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.white)
+                            .disabled(camera.isRecording)
                         }
                         rowDivider
                         settingRow(title: "防抖") {
-                            Text("标准")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.55))
+                            Picker("防抖", selection: Binding(
+                                get: { camera.stabilization },
+                                set: { camera.setStabilization($0) }
+                            )) {
+                                ForEach(camera.availableStabilizationModes) { mode in
+                                    Text(mode.title).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.white)
+                            .disabled(camera.isRecording)
+                        }
+                        if camera.stabilization.cropsFrame {
+                            Text("电影防抖会裁切画面边缘，视角略变窄。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.48))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 6)
                         }
                     }
 
-                    Text("编码、色彩空间与防抖选项将在后续版本开放；当前录制固定为 HEVC，HDR 随所选格式自动启用。")
+                    Text(recordingSettingsNote)
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.48))
                         .fixedSize(horizontal: false, vertical: true)
@@ -797,10 +829,20 @@ struct PortraitSettingsView: View {
         .preferredColorScheme(.dark)
     }
 
-    private var colorSpaceText: String {
-        let supportsHDR = camera.formatOptions
-            .first(where: { $0.id == camera.selectedFormatID })?.supportsHDR ?? false
-        return supportsHDR ? "HDR" : "SDR"
+    /// Honest availability note: options the hardware cannot do (ProRes,
+    /// Log) are absent from the pickers rather than shown disabled.
+    private var recordingSettingsNote: String {
+        var notes: [String] = []
+        if !camera.availableCodecs.contains(.proRes) {
+            notes.append("当前设备不支持 ProRes 编码")
+        }
+        if !camera.availableColorSpaces.contains(.log) {
+            notes.append("当前设备不支持 Log 色彩空间")
+        }
+        if notes.isEmpty {
+            return "HDR/Log 需要 HEVC 或 ProRes 编码；选择 H.264 时色彩空间自动切回 SDR。"
+        }
+        return notes.joined(separator: "；") + "。HDR 需要 HEVC 编码，选择 H.264 时色彩空间自动切回 SDR。"
     }
 
     private var rowDivider: some View {
