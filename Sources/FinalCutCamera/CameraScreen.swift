@@ -4,6 +4,7 @@ import UIKit
 private enum CameraSheet: String, Identifiable {
     case controls
     case media
+    case settings
     var id: String { rawValue }
 }
 
@@ -87,22 +88,13 @@ struct CameraScreen: View {
                         )
                         .zIndex(0)
 
-                    // Portrait has no monitor panel yet (stage 2), but tools
-                    // switched on in landscape keep working after rotation.
-                    // Landscape draws these inside its viewfinder instead.
+                    // Monitor overlay image spans the full portrait preview.
+                    // Landscape draws it inside its viewfinder instead; the
+                    // histogram is positioned by each layout.
                     if !isLandscape && camera.monitorTools.needsOverlayImage {
                         MonitorOverlayView(model: camera.monitorModel)
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                            .zIndex(1)
-                    }
-
-                    if !isLandscape && camera.monitorTools.contains(.histogram) {
-                        HistogramView(model: camera.monitorModel)
-                            .frame(width: 152, height: 86)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                            .padding(.leading, 16)
-                            .padding(.bottom, 132)
                             .zIndex(1)
                     }
 
@@ -113,8 +105,22 @@ struct CameraScreen: View {
                         }
                         .zIndex(1)
                     } else {
-                        portraitCamera(in: geometry)
-                            .zIndex(1)
+                        PortraitCameraLayout(
+                            camera: camera,
+                            safeAreaInsets: geometry.safeAreaInsets,
+                            onOpenMedia: {
+                                camera.refreshRecordings()
+                                activeSheet = .media
+                            },
+                            onOpenControls: { section in
+                                selectedControl = section
+                                activeSheet = .controls
+                            },
+                            onOpenSettings: {
+                                activeSheet = .settings
+                            }
+                        )
+                        .zIndex(1)
                     }
                 } else {
                     permissionView
@@ -139,37 +145,13 @@ struct CameraScreen: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(24)
+            case .settings:
+                PortraitSettingsView(camera: camera)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCornerRadius(24)
             }
         }
-    }
-
-    private func portraitCamera(in geometry: GeometryProxy) -> some View {
-        // Keep the app canvas full-screen. The camera sensor's native aspect
-        // ratio must never size the root SwiftUI preview container.
-        GeometryReader { canvas in
-            ZStack {
-                VStack(spacing: 0) {
-                    topBar
-                        .padding(.top, max(geometry.safeAreaInsets.top, 8) + 6)
-
-                    Spacer(minLength: 12)
-
-                    if camera.lensOptions.count > 1 {
-                        lensSelector
-                            .padding(.bottom, 18)
-                    }
-
-                    Spacer(minLength: 8)
-                    bottomBar
-                        .padding(.bottom, max(geometry.safeAreaInsets.bottom, 8) + 8)
-                }
-                .padding(.horizontal, 18)
-                .frame(width: canvas.size.width, height: canvas.size.height)
-            }
-            .frame(width: canvas.size.width, height: canvas.size.height)
-            .clipped()
-        }
-        .frame(width: geometry.size.width, height: geometry.size.height)
     }
 
     private var permissionView: some View {
@@ -189,182 +171,6 @@ struct CameraScreen: View {
             .tint(.white)
         }
         .padding(30)
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            roundButton("square.stack.3d.up") {
-                camera.refreshRecordings()
-                activeSheet = .media
-            }
-            .accessibilityLabel("媒体库")
-
-            Spacer(minLength: 4)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    statusIndicator(title: "曝光", value: exposureSummary, section: .exposure)
-                    statusIndicator(title: "白平衡", value: String(format: "%.0f K", camera.whiteBalanceKelvin), section: .whiteBalance)
-                    statusIndicator(title: "对焦", value: camera.focusMode == .automatic ? "自动" : "手动", section: .focus)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            .frame(maxWidth: 220)
-
-            Spacer(minLength: 4)
-
-            roundButton("slider.horizontal.3") {
-                selectedControl = .exposure
-                activeSheet = .controls
-            }
-            .accessibilityLabel("调整")
-
-            roundButton("camera.rotate") {
-                camera.switchCamera()
-            }
-            .disabled(camera.isRecording || !camera.isRunning)
-            .opacity(camera.isRecording || !camera.isRunning ? 0.4 : 1)
-            .accessibilityLabel("切换摄像头")
-        }
-    }
-
-    private var exposureSummary: String {
-        let shutter = camera.shutterSeconds > 0
-            ? "1/\(Int((1 / camera.shutterSeconds).rounded()))"
-            : "—"
-        return "ISO \(Int(camera.iso.rounded())) · \(shutter)"
-    }
-
-    private func statusIndicator(title: String, value: String, section: CameraControlSection) -> some View {
-        Button {
-            selectedControl = section
-            activeSheet = .controls
-        } label: {
-            VStack(spacing: 3) {
-                Text(title)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.58))
-                Text(value)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var formatSummary: String {
-        guard let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) else {
-            return "\(camera.frameRate) fps"
-        }
-        let resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
-        return "\(resolution)  ·  \(camera.frameRate) fps"
-    }
-
-    private var lensSelector: some View {
-        HStack(spacing: 18) {
-            ForEach(camera.lensOptions) { lens in
-                Button {
-                    camera.switchRearLens(lens.id)
-                } label: {
-                    Text(lens.title)
-                        .font(.system(size: 13, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.72))
-                        .frame(minWidth: 40, minHeight: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(camera.isRecording)
-            }
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 5)
-        .background(.black.opacity(0.58), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
-    }
-
-    private var bottomBar: some View {
-        HStack(alignment: .center) {
-            Button {
-                camera.refreshRecordings()
-                activeSheet = .media
-            } label: {
-                VStack(spacing: 5) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 23, weight: .medium))
-                        .frame(height: 28)
-                    Text("媒体")
-                        .font(.system(size: 10, weight: .medium))
-                }
-                .foregroundStyle(.white)
-                .frame(width: 62, height: 62)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("媒体库")
-
-            Spacer()
-
-            Button {
-                if camera.isRecording {
-                    camera.stopRecording()
-                } else {
-                    Task { await camera.startRecording() }
-                }
-            } label: {
-                Circle()
-                    .stroke(.white, lineWidth: 4)
-                    .frame(width: 78, height: 78)
-                    .overlay {
-                        if camera.isRecording {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(.red)
-                                .frame(width: 27, height: 27)
-                        } else {
-                            Circle()
-                                .fill(.red)
-                                .frame(width: 62, height: 62)
-                        }
-                    }
-            }
-            .disabled(!camera.isRunning)
-            .opacity(camera.isRunning ? 1 : 0.45)
-            .accessibilityLabel(camera.isRecording ? "停止录制" : "开始录制")
-
-            Spacer()
-
-            Button {
-                selectedControl = .format
-                activeSheet = .controls
-            } label: {
-                VStack(spacing: 5) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 23, weight: .medium))
-                        .frame(height: 28)
-                    Text("调整")
-                        .font(.system(size: 10, weight: .medium))
-                }
-                .foregroundStyle(.white)
-                .frame(width: 62, height: 62)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("录制设置")
-        }
-        .padding(.horizontal, 7)
-    }
-
-    private func roundButton(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(.black.opacity(0.46), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.16), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
     }
 }
 

@@ -15,8 +15,6 @@ struct LandscapeCameraLayout: View {
     @State private var monitorPage = 0
     @State private var cropEnabled = false
     @State private var aspectGuidesEnabled = false
-    @State private var gridEnabled = false
-    @State private var levelEnabled = false
     @State private var selectedAspectRatio = "关闭"
     @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
@@ -155,8 +153,8 @@ struct LandscapeCameraLayout: View {
                         zebraEnabled: toolBinding(.zebra),
                         cropEnabled: $cropEnabled,
                         aspectGuidesEnabled: $aspectGuidesEnabled,
-                        gridEnabled: $gridEnabled,
-                        levelEnabled: $levelEnabled,
+                        gridEnabled: $camera.gridEnabled,
+                        levelEnabled: $camera.levelEnabled,
                         selectedAspectRatio: $selectedAspectRatio,
                         onClose: { closePanel() }
                     )
@@ -370,7 +368,7 @@ struct LandscapeCameraLayout: View {
                         .frame(maxWidth: geometry.size.width - 42, maxHeight: geometry.size.height - 30)
                 }
 
-                if gridEnabled {
+                if camera.gridEnabled {
                     Path { path in
                         let w = geometry.size.width
                         let h = geometry.size.height
@@ -384,7 +382,7 @@ struct LandscapeCameraLayout: View {
                     .stroke(.white.opacity(0.28), lineWidth: 0.7)
                 }
 
-                if levelEnabled {
+                if camera.levelEnabled {
                     HStack(spacing: 5) {
                         Rectangle().fill(.yellow.opacity(0.75)).frame(width: 34, height: 1)
                         Circle().stroke(.yellow.opacity(0.8), lineWidth: 1).frame(width: 7, height: 7)

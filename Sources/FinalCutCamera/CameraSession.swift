@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Photos
 import Foundation
+import UIKit
 
 enum CameraExposureMode: String, CaseIterable, Identifiable {
     case automatic
@@ -59,6 +60,8 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var deviceName = "后置摄像头"
     @Published private(set) var lastRecordingURL: URL?
     @Published private(set) var recordedVideos: [URL] = []
+    @Published private(set) var lastRecordingThumbnail: UIImage?
+    @Published private(set) var recordingStartedAt: Date?
 
     @Published private(set) var exposureMode: CameraExposureMode = .automatic
     @Published private(set) var whiteBalanceMode: CameraWhiteBalanceMode = .automatic
@@ -85,6 +88,10 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var lensOptions: [CameraLensOption] = []
     @Published private(set) var selectedLensID = "wide"
     @Published private(set) var monitorTools: MonitorTools = []
+    /// Pure-SwiftUI guide overlays, shared by portrait and landscape so
+    /// they survive rotation like the frame-processed monitor tools.
+    @Published var gridEnabled = false
+    @Published var levelEnabled = false
 
     /// Latest monitor overlay / histogram. Separate observable so frame-rate
     /// updates do not invalidate the whole camera layout.
@@ -110,6 +117,7 @@ final class CameraSession: NSObject, ObservableObject {
     private var whiteBalanceIsManual = false
     private var focusIsManual = false
     private var notificationObservers: [NSObjectProtocol] = []
+    private var thumbnailSourceURL: URL?
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
         self?.finishRecording(at: url, error: error)
@@ -190,7 +198,31 @@ final class CameraSession: NSObject, ObservableObject {
             options: [.skipsHiddenFiles]
         ))?.filter { $0.pathExtension.lowercased() == "mov" }
             .sorted { $0.lastPathComponent > $1.lastPathComponent } ?? []
-        DispatchQueue.main.async { self.recordedVideos = files }
+        DispatchQueue.main.async {
+            self.recordedVideos = files
+            self.loadThumbnailIfNeeded(for: files.first)
+        }
+    }
+
+    /// Generates the bottom-bar thumbnail for the most recent recording.
+    /// Main-queue only; generation itself is async and never blocks capture.
+    private func loadThumbnailIfNeeded(for url: URL?) {
+        guard url != thumbnailSourceURL else { return }
+        thumbnailSourceURL = url
+        guard let url else {
+            lastRecordingThumbnail = nil
+            return
+        }
+        Task { [weak self] in
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 216, height: 216)
+            let image = try? await generator.image(at: .zero).image
+            await MainActor.run {
+                guard let self, self.thumbnailSourceURL == url else { return }
+                self.lastRecordingThumbnail = image.map { UIImage(cgImage: $0) }
+            }
+        }
     }
 
     func deleteRecording(at url: URL) {
@@ -768,6 +800,7 @@ final class CameraSession: NSObject, ObservableObject {
             }
             DispatchQueue.main.async {
                 self.isRecording = true
+                self.recordingStartedAt = Date()
                 self.status = microphoneGranted ? "正在录制视频与音频…" : "正在录制视频（没有麦克风权限，视频将无声）。"
             }
         }
@@ -1019,6 +1052,7 @@ final class CameraSession: NSObject, ObservableObject {
             let message = error?.localizedDescription ?? "未知错误"
             DispatchQueue.main.async {
                 self.isRecording = false
+                self.recordingStartedAt = nil
                 self.status = "视频录制失败：\(message)"
             }
             try? FileManager.default.removeItem(at: temporaryURL)
@@ -1039,6 +1073,7 @@ final class CameraSession: NSObject, ObservableObject {
 
             DispatchQueue.main.async {
                 self.isRecording = false
+                self.recordingStartedAt = nil
                 self.lastRecordingURL = destination
                 self.status = "视频已保存到应用的 Recordings 文件夹。"
             }
@@ -1047,6 +1082,7 @@ final class CameraSession: NSObject, ObservableObject {
         } catch {
             DispatchQueue.main.async {
                 self.isRecording = false
+                self.recordingStartedAt = nil
                 self.status = "视频已录制，但保存文件失败：\(error.localizedDescription)"
             }
         }
