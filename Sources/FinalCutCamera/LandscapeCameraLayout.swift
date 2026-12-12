@@ -15,6 +15,9 @@ struct LandscapeCameraLayout: View {
     @State private var monitorPage = 0
     @State private var batteryPercent: Int?
     @State private var zoomSliderOpen = false
+    @State private var infoCardMinimized = false
+    @State private var histogramMinimized = false
+    @State private var paradeMinimized = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -70,12 +73,10 @@ struct LandscapeCameraLayout: View {
                         .allowsHitTesting(false)
                 }
 
-                if camera.overlaysVisible && camera.monitorTools.contains(.histogram) {
-                    HistogramView(model: camera.monitorModel)
-                        .frame(width: 152, height: 86)
+                if camera.overlaysVisible {
+                    scopeCards
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(12)
-                        .allowsHitTesting(false)
                 }
 
                 if camera.isRecording {
@@ -99,7 +100,19 @@ struct LandscapeCameraLayout: View {
 
                 VStack {
                     HStack(alignment: .top) {
-                        deviceInfoCard
+                        if infoCardMinimized {
+                            MinimizedOverlayPill(
+                                title: "iPhone · \(batteryPercent.map { "\($0)%" } ?? "—")",
+                                symbol: "iphone"
+                            ) {
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                                    infoCardMinimized = false
+                                }
+                            }
+                        } else {
+                            deviceInfoCard
+                                .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
+                        }
                         Spacer(minLength: 0)
                         Button {
                             selectedControl = .format
@@ -152,6 +165,7 @@ struct LandscapeCameraLayout: View {
                     LandscapeMonitorPanel(
                         page: $monitorPage,
                         waveformEnabled: toolBinding(.histogram),
+                        paradeEnabled: toolBinding(.parade),
                         peakingEnabled: toolBinding(.peaking),
                         falseColorEnabled: toolBinding(.falseColor),
                         zebraEnabled: toolBinding(.zebra),
@@ -160,6 +174,14 @@ struct LandscapeCameraLayout: View {
                         gridEnabled: $camera.gridEnabled,
                         levelEnabled: $camera.levelEnabled,
                         selectedAspectRatio: $camera.selectedAspectRatio,
+                        peakingColor: Binding(
+                            get: { camera.peakingColor },
+                            set: { camera.setPeakingColor($0) }
+                        ),
+                        portraitAudioMeterEnabled: Binding(
+                            get: { camera.portraitAudioMeterEnabled },
+                            set: { camera.setPortraitAudioMeterEnabled($0) }
+                        ),
                         onClose: { closePanel() }
                     )
                     .frame(width: panelWidth, height: monitorPanelHeight)
@@ -459,8 +481,11 @@ struct LandscapeCameraLayout: View {
                 activePanel = .controls
             }
         }
+        // Swipe up minimizes into a pill; plain tap still opens
+        // format settings.
+        .simultaneousGesture(minimizeSwipe { infoCardMinimized = true })
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("录制详情，轻点打开格式设置")
+        .accessibilityLabel("录制详情，轻点打开格式设置，上滑最小化")
         .accessibilityValue(formatSummary)
     }
 
@@ -528,6 +553,56 @@ struct LandscapeCameraLayout: View {
             .accessibilityValue(camera.isRecording ? "正在监测麦克风输入" : "开始录制后显示音量")
         }
         .frame(width: 34, height: 86)
+    }
+
+    /// Histogram / parade cards stacked bottom-left, each swiping up
+    /// into a pill (Apple 2.4 swipe-to-minimize overlays).
+    @ViewBuilder
+    private var scopeCards: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if camera.monitorTools.contains(.parade) {
+                if paradeMinimized {
+                    MinimizedOverlayPill(title: "列示图", symbol: "waveform.path.ecg") {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            paradeMinimized = false
+                        }
+                    }
+                } else {
+                    ParadeView(model: camera.monitorModel)
+                        .frame(width: 152, height: 86)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .simultaneousGesture(minimizeSwipe { paradeMinimized = true })
+                        .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+            if camera.monitorTools.contains(.histogram) {
+                if histogramMinimized {
+                    MinimizedOverlayPill(title: "直方图", symbol: "chart.bar.xaxis") {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            histogramMinimized = false
+                        }
+                    }
+                } else {
+                    HistogramView(model: camera.monitorModel)
+                        .frame(width: 152, height: 86)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .simultaneousGesture(minimizeSwipe { histogramMinimized = true })
+                        .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+        }
+        .frame(width: 152, alignment: .leading)
+    }
+
+    private func minimizeSwipe(_ minimize: @escaping () -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { gesture in
+                if gesture.translation.height < -28 {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                        minimize()
+                    }
+                }
+            }
     }
 
     private func refreshBatteryLevel() {

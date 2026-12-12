@@ -13,6 +13,7 @@ struct MonitorTools: OptionSet {
     static let zebra = MonitorTools(rawValue: 1 << 1)
     static let falseColor = MonitorTools(rawValue: 1 << 2)
     static let histogram = MonitorTools(rawValue: 1 << 3)
+    static let parade = MonitorTools(rawValue: 1 << 4)
 
     /// Tools that draw into the full-frame overlay image.
     var needsOverlayImage: Bool {
@@ -28,6 +29,53 @@ struct HistogramData {
     var luma: [Float]
 }
 
+/// RGB parade traces: per-column peak (0...1) for each channel,
+/// left-to-right across the frame, like Apple's RGB parade.
+struct ParadeData {
+    var red: [Float]
+    var green: [Float]
+    var blue: [Float]
+}
+
+/// Focus-peaking outline color, selectable like Apple's peaking
+/// color setting. Lime green is Apple's default.
+enum CameraPeakingColor: String, CaseIterable, Identifiable {
+    case green
+    case red
+    case yellow
+    case white
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .green: return "荧光绿"
+        case .red: return "红"
+        case .yellow: return "黄"
+        case .white: return "白"
+        }
+    }
+
+    /// Components fed to the monitor kernel.
+    var rgb: (red: Float, green: Float, blue: Float) {
+        switch self {
+        case .green: return (0.45, 1.0, 0.10)
+        case .red: return (1.0, 0.15, 0.15)
+        case .yellow: return (1.0, 0.85, 0.10)
+        case .white: return (1.0, 1.0, 1.0)
+        }
+    }
+
+    var swiftUIColor: Color {
+        let components = rgb
+        return Color(
+            red: Double(components.red),
+            green: Double(components.green),
+            blue: Double(components.blue)
+        )
+    }
+}
+
 /// Holds the latest processed overlay / histogram for SwiftUI.
 ///
 /// Kept separate from `CameraSession` so the ~20 fps overlay updates only
@@ -35,6 +83,7 @@ struct HistogramData {
 final class MonitorOverlayModel: ObservableObject {
     @Published var overlayImage: CGImage?
     @Published var histogram: HistogramData?
+    @Published var parade: ParadeData?
 }
 
 /// Receives frames from `AVCaptureVideoDataOutput` and renders the monitor
@@ -58,12 +107,13 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
     /// Edge threshold derived from sensitivity; lower = more peaking.
     private var peakingThreshold: Float = 0.09
     private var zebraThreshold: Float = 0.95
+    private var peakingColor: (red: Float, green: Float, blue: Float) = (0.45, 1.0, 0.10)
 
     // Video-queue confined state.
     private var lastOverlayTime: TimeInterval = 0
-    private var lastHistogramTime: TimeInterval = 0
+    private var lastScopeTime: TimeInterval = 0
     private var zebraPhase: Float = 0
-    private var histogramBuffer: [UInt8] = []
+    private var scopeBuffer: [UInt8] = []
 
     init(model: MonitorOverlayModel) {
         self.model = model
@@ -88,10 +138,18 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             DispatchQueue.main.async { [model] in
                 model.overlayImage = nil
                 model.histogram = nil
+                model.parade = nil
             }
-        } else if !tools.needsOverlayImage {
-            DispatchQueue.main.async { [model] in
-                model.overlayImage = nil
+        } else {
+            let clearOverlay = !tools.needsOverlayImage
+            let clearHistogram = !tools.contains(.histogram)
+            let clearParade = !tools.contains(.parade)
+            if clearOverlay || clearHistogram || clearParade {
+                DispatchQueue.main.async { [model] in
+                    if clearOverlay { model.overlayImage = nil }
+                    if clearHistogram { model.histogram = nil }
+                    if clearParade { model.parade = nil }
+                }
             }
         }
     }
@@ -107,6 +165,12 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
     func setZebraThreshold(_ threshold: Double) {
         lock.lock()
         zebraThreshold = Float(min(max(threshold, 0.70), 1))
+        lock.unlock()
+    }
+
+    func setPeakingColor(_ color: CameraPeakingColor) {
+        lock.lock()
+        peakingColor = color.rgb
         lock.unlock()
     }
 
@@ -127,8 +191,9 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
 
         let now = CACurrentMediaTime()
         let wantsOverlay = tools.needsOverlayImage && now - lastOverlayTime >= 1.0 / 20.0
-        let wantsHistogram = tools.contains(.histogram) && now - lastHistogramTime >= 1.0 / 10.0
-        guard wantsOverlay || wantsHistogram else { return }
+        let wantsScopes = !tools.intersection([.histogram, .parade]).isEmpty
+            && now - lastScopeTime >= 1.0 / 10.0
+        guard wantsOverlay || wantsScopes else { return }
 
         let frame = CIImage(cvPixelBuffer: pixelBuffer)
         let extent = frame.extent
@@ -139,9 +204,9 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             zebraPhase += 0.04
             renderOverlay(frame: frame, extent: extent, tools: tools)
         }
-        if wantsHistogram {
-            lastHistogramTime = now
-            computeHistogram(frame: frame, extent: extent)
+        if wantsScopes {
+            lastScopeTime = now
+            computeScopes(frame: frame, extent: extent, tools: tools)
         }
     }
 
@@ -159,6 +224,7 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         lock.lock()
         let peakingThreshold = self.peakingThreshold
         let zebraThreshold = self.zebraThreshold
+        let peakingColor = self.peakingColor
         lock.unlock()
 
         guard let output = kernel.apply(
@@ -171,7 +237,8 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
                 Float(tools.contains(.falseColor) ? 1 : 0),
                 zebraPhase,
                 peakingThreshold,
-                zebraThreshold
+                zebraThreshold,
+                CIVector(x: CGFloat(peakingColor.red), y: CGFloat(peakingColor.green), z: CGFloat(peakingColor.blue))
             ]
         ) else { return }
 
@@ -191,17 +258,22 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         }
     }
 
-    private func computeHistogram(frame: CIImage, extent: CGRect) {
-        let targetWidth = 160
+    /// Histogram + RGB parade share one downscaled bitmap render
+    /// (~10 fps): histogram bins every pixel, parade keeps the peak
+    /// R/G/B per column group across the frame width.
+    private func computeScopes(frame: CIImage, extent: CGRect, tools: MonitorTools) {
+        // 192 wide = 96 parade columns of 2 px each; histogram bins are
+        // unaffected by the slightly larger sample.
+        let targetWidth = 192
         let scale = CGFloat(targetWidth) / extent.width
         let targetHeight = max(1, Int((extent.height * scale).rounded()))
         let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
 
         let byteCount = targetWidth * targetHeight * 4
-        if histogramBuffer.count != byteCount {
-            histogramBuffer = [UInt8](repeating: 0, count: byteCount)
+        if scopeBuffer.count != byteCount {
+            scopeBuffer = [UInt8](repeating: 0, count: byteCount)
         }
-        histogramBuffer.withUnsafeMutableBytes { rawBuffer in
+        scopeBuffer.withUnsafeMutableBytes { rawBuffer in
             guard let baseAddress = rawBuffer.baseAddress else { return }
             context.render(
                 scaled,
@@ -213,23 +285,45 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             )
         }
 
+        let wantsHistogram = tools.contains(.histogram)
+        let wantsParade = tools.contains(.parade)
         let binCount = 64
+        let columnCount = 96
         var red = [Float](repeating: 0, count: binCount)
         var green = [Float](repeating: 0, count: binCount)
         var blue = [Float](repeating: 0, count: binCount)
         var luma = [Float](repeating: 0, count: binCount)
+        var paradeRed = [Float](repeating: 0, count: columnCount)
+        var paradeGreen = [Float](repeating: 0, count: columnCount)
+        var paradeBlue = [Float](repeating: 0, count: columnCount)
 
-        var index = 0
-        while index + 3 < histogramBuffer.count {
-            let r = histogramBuffer[index]
-            let g = histogramBuffer[index + 1]
-            let b = histogramBuffer[index + 2]
-            red[Int(r) * binCount / 256] += 1
-            green[Int(g) * binCount / 256] += 1
-            blue[Int(b) * binCount / 256] += 1
-            let y = (Int(r) * 54 + Int(g) * 182 + Int(b) * 19) / 255
-            luma[min(y * binCount / 256, binCount - 1)] += 1
-            index += 4
+        // Cap sampled rows so portrait frames stay cheap at 10 fps.
+        let rowStride = max(1, targetHeight / 160)
+        var row = 0
+        while row < targetHeight {
+            var column = 0
+            while column < targetWidth {
+                let index = (row * targetWidth + column) * 4
+                guard index + 3 < scopeBuffer.count else { break }
+                let r = scopeBuffer[index]
+                let g = scopeBuffer[index + 1]
+                let b = scopeBuffer[index + 2]
+                if wantsHistogram {
+                    red[Int(r) * binCount / 256] += 1
+                    green[Int(g) * binCount / 256] += 1
+                    blue[Int(b) * binCount / 256] += 1
+                    let y = (Int(r) * 54 + Int(g) * 182 + Int(b) * 19) / 255
+                    luma[min(y * binCount / 256, binCount - 1)] += 1
+                }
+                if wantsParade {
+                    let bucket = min(column * columnCount / targetWidth, columnCount - 1)
+                    paradeRed[bucket] = max(paradeRed[bucket], Float(r) / 255)
+                    paradeGreen[bucket] = max(paradeGreen[bucket], Float(g) / 255)
+                    paradeBlue[bucket] = max(paradeBlue[bucket], Float(b) / 255)
+                }
+                column += 1
+            }
+            row += rowStride
         }
 
         func normalized(_ bins: [Float]) -> [Float] {
@@ -240,15 +334,24 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             return bins.map { min($0 / peak, 1) }
         }
 
-        let data = HistogramData(
+        let histogramData = wantsHistogram ? HistogramData(
             red: normalized(red),
             green: normalized(green),
             blue: normalized(blue),
             luma: normalized(luma)
-        )
+        ) : nil
+        let paradeData = wantsParade ? ParadeData(
+            red: paradeRed,
+            green: paradeGreen,
+            blue: paradeBlue
+        ) : nil
         DispatchQueue.main.async { [model] in
-            if self.currentTools().contains(.histogram) {
-                model.histogram = data
+            let current = self.currentTools()
+            if let histogramData, current.contains(.histogram) {
+                model.histogram = histogramData
+            }
+            if let paradeData, current.contains(.parade) {
+                model.parade = paradeData
             }
         }
     }
@@ -275,7 +378,7 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         return c;
     }
 
-    kernel vec4 monitorTools(sampler src, float peaking, float zebra, float falseColor, float phase, float peakingThreshold, float zebraThreshold) {
+    kernel vec4 monitorTools(sampler src, float peaking, float zebra, float falseColor, float phase, float peakingThreshold, float zebraThreshold, vec3 peakingColor) {
         vec2 coord = samplerCoord(src);
         vec4 color = sample(src, coord);
         float luma = monitorLuma(color.rgb);
@@ -302,8 +405,9 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, 2.0)).rgb)));
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, -2.0)).rgb)));
             if (edge > peakingThreshold) {
-                // Apple-style focus peaking: lime green outline.
-                result = vec4(0.45, 1.0, 0.10, 1.0);
+                // Focus peaking outline in the user-selected color
+                // (lime green by default, like Apple's app).
+                result = vec4(peakingColor, 1.0);
             }
         }
 
@@ -328,6 +432,118 @@ struct MonitorOverlayView: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// Shared dark card behind the scope overlays (histogram / parade).
+struct MonitorCardBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(.black.opacity(0.47))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(.white.opacity(0.10), lineWidth: 1)
+                }
+        }
+    }
+}
+
+extension View {
+    func monitorCardBackground() -> some View {
+        modifier(MonitorCardBackground())
+    }
+}
+
+/// Small pill a monitor card collapses into when swiped away
+/// (Apple 2.4 swipe-to-minimize overlays); tap to expand again.
+struct MinimizedOverlayPill: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(Color(white: 0.16).opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)，轻点展开")
+    }
+}
+
+/// RGB parade: three side-by-side panels tracing each channel's peak
+/// level per frame column, like Apple's RGB parade monitor.
+struct ParadeView: View {
+    @ObservedObject var model: MonitorOverlayModel
+
+    var body: some View {
+        Canvas { context, size in
+            let plot = CGRect(
+                x: 6,
+                y: 6,
+                width: max(size.width - 12, 1),
+                height: max(size.height - 12, 1)
+            )
+            let panelWidth = plot.width / 3
+
+            for fraction in [CGFloat(0.25), 0.5, 0.75] {
+                var line = Path()
+                line.move(to: CGPoint(x: plot.minX, y: plot.minY + plot.height * fraction))
+                line.addLine(to: CGPoint(x: plot.maxX, y: plot.minY + plot.height * fraction))
+                context.stroke(line, with: .color(.white.opacity(0.12)), lineWidth: 0.7)
+            }
+            for divider in [CGFloat(1), 2] {
+                var line = Path()
+                line.move(to: CGPoint(x: plot.minX + panelWidth * divider, y: plot.minY))
+                line.addLine(to: CGPoint(x: plot.minX + panelWidth * divider, y: plot.maxY))
+                context.stroke(line, with: .color(.white.opacity(0.18)), lineWidth: 0.8)
+            }
+
+            guard let data = model.parade else { return }
+
+            func trace(_ values: [Float], panel: Int, color: Color) {
+                guard values.count > 1 else { return }
+                let panelX = plot.minX + panelWidth * CGFloat(panel)
+                var path = Path()
+                path.move(to: CGPoint(x: panelX, y: plot.maxY))
+                for (index, value) in values.enumerated() {
+                    let x = panelX + panelWidth * CGFloat(index) / CGFloat(values.count - 1)
+                    let y = plot.maxY - plot.height * CGFloat(min(max(value, 0), 1))
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
+                path.addLine(to: CGPoint(x: panelX + panelWidth, y: plot.maxY))
+                path.closeSubpath()
+                context.fill(path, with: .color(color.opacity(0.55)))
+                context.stroke(path, with: .color(color.opacity(0.95)), lineWidth: 1)
+            }
+
+            trace(data.red, panel: 0, color: .red)
+            trace(data.green, panel: 1, color: .green)
+            trace(data.blue, panel: 2, color: .blue)
+        }
+        .monitorCardBackground()
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("RGB 列示图")
     }
 }
 
@@ -376,18 +592,7 @@ struct HistogramView: View {
             context.fill(fillPath(data.blue), with: .color(.blue.opacity(0.45)))
             context.stroke(fillPath(data.luma), with: .color(.white.opacity(0.85)), lineWidth: 1.2)
         }
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(.black.opacity(0.47))
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(.white.opacity(0.10), lineWidth: 1)
-                }
-        }
+        .monitorCardBackground()
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("直方图")

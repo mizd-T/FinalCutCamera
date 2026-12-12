@@ -75,6 +75,11 @@ struct PortraitCameraLayout: View {
     @State private var freeBytes: Int64 = 0
     @State private var toastMessage: String?
     @State private var zoomSliderOpen = false
+    /// Swipe-minimized overlay cards (Apple 2.4); tap the pill to
+    /// expand again. Per-card state, independent of tool toggles.
+    @State private var infoCardMinimized = false
+    @State private var histogramMinimized = false
+    @State private var paradeMinimized = false
 
     /// Dark chrome color used by Apple's pills / cards / toolbar.
     private var chromeColor: Color { Color(white: 0.16).opacity(0.92) }
@@ -100,14 +105,15 @@ struct PortraitCameraLayout: View {
                     .position(x: previewRect.midX, y: previewRect.midY)
                     .allowsHitTesting(false)
 
-                if camera.overlaysVisible && camera.monitorTools.contains(.histogram) {
-                    HistogramView(model: camera.monitorModel)
-                        .frame(width: 152, height: 86)
+                // Scope cards stack bottom-left inside the preview,
+                // clear of the focal selector; each swipes up into a
+                // pill and taps back open.
+                if camera.overlaysVisible {
+                    scopeCards
                         .position(
                             x: previewRect.minX + 12 + 76,
                             y: previewRect.maxY - 150
                         )
-                        .allowsHitTesting(false)
                 }
 
                 statusPills
@@ -118,12 +124,36 @@ struct PortraitCameraLayout: View {
                             + PortraitPreviewGeometry.pillsHeight / 2
                     )
 
-                infoCard
-                    .frame(width: min(212, previewRect.width * 0.58), height: 96)
-                    .position(
-                        x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
-                        y: previewRect.minY + 12 + 48
-                    )
+                if infoCardMinimized {
+                    MinimizedOverlayPill(
+                        title: "iPhone · \(batteryPercent.map { "\($0)%" } ?? "—")",
+                        symbol: "iphone"
+                    ) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            infoCardMinimized = false
+                        }
+                    }
+                    .position(x: previewRect.minX + 12 + 62, y: previewRect.minY + 12 + 15)
+                } else {
+                    infoCard
+                        .frame(width: min(212, previewRect.width * 0.58), height: 96)
+                        .position(
+                            x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
+                            y: previewRect.minY + 12 + 48
+                        )
+                        .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
+                }
+
+                // Optional stereo audio meter under the info card,
+                // toggled in settings Tools / monitor panel.
+                if camera.portraitAudioMeterEnabled {
+                    portraitAudioMeter
+                        .frame(width: min(212, previewRect.width * 0.58), height: 42)
+                        .position(
+                            x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
+                            y: previewRect.minY + 12 + (infoCardMinimized ? 38 : 104) + 21
+                        )
+                }
 
                 if camera.isRecording {
                     recordingTimeCapsule
@@ -202,6 +232,7 @@ struct PortraitCameraLayout: View {
                     LandscapeMonitorPanel(
                         page: $monitorPage,
                         waveformEnabled: toolBinding(.histogram),
+                        paradeEnabled: toolBinding(.parade),
                         peakingEnabled: toolBinding(.peaking),
                         falseColorEnabled: toolBinding(.falseColor),
                         zebraEnabled: toolBinding(.zebra),
@@ -210,6 +241,14 @@ struct PortraitCameraLayout: View {
                         gridEnabled: $camera.gridEnabled,
                         levelEnabled: $camera.levelEnabled,
                         selectedAspectRatio: $camera.selectedAspectRatio,
+                        peakingColor: Binding(
+                            get: { camera.peakingColor },
+                            set: { camera.setPeakingColor($0) }
+                        ),
+                        portraitAudioMeterEnabled: Binding(
+                            get: { camera.portraitAudioMeterEnabled },
+                            set: { camera.setPortraitAudioMeterEnabled($0) }
+                        ),
                         onClose: { closeMonitorPanel() }
                     )
                     .frame(width: min(360, fullSize.width - 24), height: 392)
@@ -392,9 +431,56 @@ struct PortraitCameraLayout: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture { onOpenFormat() }
+        // Swipe up minimizes into a pill; plain tap still opens
+        // format settings (distance threshold separates them).
+        .simultaneousGesture(minimizeSwipe { infoCardMinimized = true })
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("录制详情，轻点打开格式设置")
+        .accessibilityLabel("录制详情，轻点打开格式设置，上滑最小化")
         .accessibilityValue("\(remainingTimeText)，\(formatSummary)")
+    }
+
+    /// Compact stereo meter for the portrait main UI: L/R horizontal
+    /// bars with peak ticks, same scale/colors as landscape/settings.
+    private var portraitAudioMeter: some View {
+        VStack(spacing: 6) {
+            portraitAudioMeterRow(label: "L", index: 0)
+            portraitAudioMeterRow(label: "R", index: 1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            chromeColor,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("录音音量电平")
+    }
+
+    private func portraitAudioMeterRow(label: String, index: Int) -> some View {
+        let level = camera.audioLevels.indices.contains(index) ? camera.audioLevels[index] : 0
+        let peak = camera.audioPeaks.indices.contains(index) ? camera.audioPeaks[index] : 0
+        return HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.62))
+                .frame(width: 12)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.14))
+                    Capsule()
+                        .fill(level > 0.88 ? Color.red : (level > 0.68 ? Color.yellow : Color.green))
+                        .frame(width: max(3, geometry.size.width * level))
+                    Rectangle()
+                        .fill(.white.opacity(0.9))
+                        .frame(width: 2, height: 10)
+                        .offset(x: min(max(peak, 0), 1) * max(0, geometry.size.width - 2))
+                }
+            }
+            .frame(height: 7)
+        }
     }
 
     private var formatSummary: String {
@@ -769,6 +855,60 @@ struct PortraitCameraLayout: View {
         }
     }
 
+    // MARK: - Scope cards (histogram / parade, swipe to minimize)
+
+    @ViewBuilder
+    private var scopeCards: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if camera.monitorTools.contains(.parade) {
+                if paradeMinimized {
+                    MinimizedOverlayPill(title: "列示图", symbol: "waveform.path.ecg") {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            paradeMinimized = false
+                        }
+                    }
+                } else {
+                    ParadeView(model: camera.monitorModel)
+                        .frame(width: 152, height: 86)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .simultaneousGesture(minimizeSwipe { paradeMinimized = true })
+                        .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+            if camera.monitorTools.contains(.histogram) {
+                if histogramMinimized {
+                    MinimizedOverlayPill(title: "直方图", symbol: "chart.bar.xaxis") {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            histogramMinimized = false
+                        }
+                    }
+                } else {
+                    HistogramView(model: camera.monitorModel)
+                        .frame(width: 152, height: 86)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .simultaneousGesture(minimizeSwipe { histogramMinimized = true })
+                        .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+        }
+        .frame(width: 152, alignment: .leading)
+    }
+
+    /// Swipe up on a card minimizes it into a pill. Simultaneous with
+    /// taps so tap actions (e.g. info card opening format settings)
+    /// still fire on a plain tap; the distance threshold keeps the
+    /// two apart.
+    private func minimizeSwipe(_ minimize: @escaping () -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { gesture in
+                if gesture.translation.height < -28 {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                        minimize()
+                    }
+                }
+            }
+    }
+
     // MARK: - Helpers
 
     private func toolBinding(_ tool: MonitorTools) -> Binding<Bool> {
@@ -1018,6 +1158,33 @@ struct PortraitSettingsView: View {
             }
             .padding(.vertical, 6)
 
+            SettingsRow(title: "峰值颜色") {
+                HStack(spacing: 12) {
+                    ForEach(CameraPeakingColor.allCases) { color in
+                        Button {
+                            camera.setPeakingColor(color)
+                        } label: {
+                            Circle()
+                                .fill(color.swiftUIColor)
+                                .frame(width: 26, height: 26)
+                                .overlay {
+                                    Circle()
+                                        .stroke(
+                                            camera.peakingColor == color
+                                                ? Color.white
+                                                : Color.white.opacity(0.25),
+                                            lineWidth: camera.peakingColor == color ? 2.5 : 1
+                                        )
+                                }
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("峰值颜色\(color.title)")
+                        .accessibilityAddTraits(camera.peakingColor == color ? .isSelected : [])
+                    }
+                }
+            }
+
             SettingsRowDivider()
             SettingsRow(title: "过曝指示（斑马纹）") {
                 Toggle("", isOn: toolBinding(.zebra))
@@ -1058,9 +1225,24 @@ struct PortraitSettingsView: View {
                     .labelsHidden()
                     .tint(.yellow)
             }
+            SettingsRowDivider()
+            SettingsRow(title: "列示图") {
+                Toggle("", isOn: toolBinding(.parade))
+                    .labelsHidden()
+                    .tint(.yellow)
+            }
+            SettingsRowDivider()
+            SettingsRow(title: "竖屏音频表") {
+                Toggle("", isOn: Binding(
+                    get: { camera.portraitAudioMeterEnabled },
+                    set: { camera.setPortraitAudioMeterEnabled($0) }
+                ))
+                .labelsHidden()
+                .tint(.yellow)
+            }
         }
 
-        Text("双指轻点取景画面可临时隐藏全部监视叠层，再次双指轻点恢复，开关状态保持不变。")
+        Text("双指轻点取景画面可临时隐藏全部监视叠层，再次双指轻点恢复，开关状态保持不变。上滑信息卡、直方图或列示图可将其最小化，轻点小胶囊展开。")
             .font(.system(size: 12))
             .foregroundStyle(.white.opacity(0.48))
             .fixedSize(horizontal: false, vertical: true)
@@ -1096,7 +1278,9 @@ struct PortraitSettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 audioMeterRow(label: "L", index: 0)
                 audioMeterRow(label: "R", index: 1)
-                Text(camera.isRecording ? "正在监测麦克风输入" : "开始录制后显示实时电平")
+                Text(camera.isRecording || camera.portraitAudioMeterEnabled
+                    ? "正在监测麦克风输入"
+                    : "开始录制后显示实时电平，或在工具页打开竖屏音频表")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.48))
             }

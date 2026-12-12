@@ -3,6 +3,7 @@ import SwiftUI
 struct LandscapeMonitorPanel: View {
     @Binding var page: Int
     @Binding var waveformEnabled: Bool
+    @Binding var paradeEnabled: Bool
     @Binding var peakingEnabled: Bool
     @Binding var falseColorEnabled: Bool
     @Binding var zebraEnabled: Bool
@@ -11,6 +12,8 @@ struct LandscapeMonitorPanel: View {
     @Binding var gridEnabled: Bool
     @Binding var levelEnabled: Bool
     @Binding var selectedAspectRatio: String
+    @Binding var peakingColor: CameraPeakingColor
+    @Binding var portraitAudioMeterEnabled: Bool
     let onClose: () -> Void
 
     var body: some View {
@@ -30,12 +33,23 @@ struct LandscapeMonitorPanel: View {
                 .buttonStyle(.plain)
             }
 
+            // Scrollable so the extra rows (parade / peaking color /
+            // audio meter) never clip on short landscape screens.
+            ScrollView(showsIndicators: false) {
+            VStack(spacing: 11) {
             if page == 0 {
-                monitorOption(
-                    "直方图",
-                    symbol: "chart.bar.xaxis",
-                    isOn: $waveformEnabled
-                )
+                HStack(spacing: 9) {
+                    monitorOption(
+                        "直方图",
+                        symbol: "chart.bar.xaxis",
+                        isOn: $waveformEnabled
+                    )
+                    monitorOption(
+                        "列示图",
+                        symbol: "waveform.path.ecg",
+                        isOn: $paradeEnabled
+                    )
+                }
                 HStack(spacing: 9) {
                     monitorOption("峰值", symbol: "scope", isOn: $peakingEnabled)
                     monitorOption("假彩色", symbol: "circle.grid.3x3.fill", isOn: $falseColorEnabled)
@@ -44,6 +58,7 @@ struct LandscapeMonitorPanel: View {
                     monitorOption("斑马纹", symbol: "line.3.horizontal", isOn: $zebraEnabled)
                     monitorOption("裁剪", symbol: "waveform.path", isOn: $cropEnabled)
                 }
+                peakingColorRow
             } else {
                 Menu {
                     Button("关闭") {
@@ -101,6 +116,14 @@ struct LandscapeMonitorPanel: View {
                     symbol: "level",
                     isOn: $levelEnabled
                 )
+                monitorOption(
+                    "竖屏音频表",
+                    symbol: "waveform",
+                    isOn: $portraitAudioMeterEnabled
+                )
+            }
+
+            }
             }
 
             HStack(spacing: 7) {
@@ -149,6 +172,39 @@ struct LandscapeMonitorPanel: View {
                 }
         )
         .preferredColorScheme(.dark)
+    }
+
+    /// Peak outline color picker: 荧光绿 / 红 / 黄 / 白.
+    private var peakingColorRow: some View {
+        HStack(spacing: 10) {
+            Text("峰值颜色")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.9))
+            Spacer(minLength: 0)
+            ForEach(CameraPeakingColor.allCases) { color in
+                Button {
+                    peakingColor = color
+                } label: {
+                    Circle()
+                        .fill(color.swiftUIColor)
+                        .frame(width: 24, height: 24)
+                        .overlay {
+                            Circle()
+                                .stroke(
+                                    peakingColor == color ? Color.white : Color.white.opacity(0.25),
+                                    lineWidth: peakingColor == color ? 2.5 : 1
+                                )
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("峰值颜色\(color.title)")
+                .accessibilityAddTraits(peakingColor == color ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 48)
+        .background(.white.opacity(0.055), in: Capsule())
     }
 
     private func monitorOption(

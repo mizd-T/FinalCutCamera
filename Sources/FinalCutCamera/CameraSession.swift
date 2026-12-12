@@ -263,8 +263,14 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var overlaysVisible = true
     /// Focus-peaking sensitivity 0...1 (higher = more edges shown).
     @Published private(set) var peakingSensitivity: Double = 0.65
+    /// Focus-peaking outline color.
+    @Published private(set) var peakingColor: CameraPeakingColor = .green
     /// Zebra / overexposure threshold as luma 0.70...1.00.
     @Published private(set) var zebraThreshold: Double = 0.95
+    /// Stereo audio meter on the portrait main UI. Default off to
+    /// match Apple's portrait layout; landscape always shows its rail
+    /// meter. Enabling it also runs mic metering before recording.
+    @Published private(set) var portraitAudioMeterEnabled = false
     @Published private(set) var timecodeMode: CameraTimecodeMode = .elapsed
 
     /// Tilt/roll for the level indicator. Separate observable so
@@ -306,6 +312,15 @@ final class CameraSession: NSObject, ObservableObject {
     /// false, applyRecordingSettings defaults to HDR when the format
     /// supports it (Apple's default), without persisting SDR first.
     private var colorSpacePreferenceRestored = false
+    /// User-chosen resolution / frame rate, persisted like Apple's
+    /// retained format settings. Session-queue confined after init.
+    /// Automatic fallbacks (lens/camera without the format) never
+    /// overwrite these, so switching back restores the choice.
+    private var savedFormatWidth: Int?
+    private var savedFormatHeight: Int?
+    private var savedFrameRate: Int?
+    /// Session-queue confined mirror of `portraitAudioMeterEnabled`.
+    private var portraitMeterEnabled = false
 
     private enum DefaultsKey {
         static let codec = "recording.codec"
@@ -315,8 +330,13 @@ final class CameraSession: NSObject, ObservableObject {
         static let mirrorFrontCamera = "settings.mirrorFrontCamera"
         static let audioInputUID = "settings.audioInputUID"
         static let peakingSensitivity = "monitor.peakingSensitivity"
+        static let peakingColor = "monitor.peakingColor"
         static let zebraThreshold = "monitor.zebraThreshold"
         static let timecodeMode = "settings.timecodeMode"
+        static let formatWidth = "recording.formatWidth"
+        static let formatHeight = "recording.formatHeight"
+        static let frameRate = "recording.frameRate"
+        static let portraitAudioMeter = "settings.portraitAudioMeter"
     }
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
@@ -365,6 +385,22 @@ final class CameraSession: NSObject, ObservableObject {
         if let raw = defaults.string(forKey: DefaultsKey.timecodeMode),
            let restored = CameraTimecodeMode(rawValue: raw) {
             timecodeMode = restored
+        }
+        if let raw = defaults.string(forKey: DefaultsKey.peakingColor),
+           let restored = CameraPeakingColor(rawValue: raw) {
+            peakingColor = restored
+        }
+        if defaults.object(forKey: DefaultsKey.formatWidth) != nil,
+           defaults.object(forKey: DefaultsKey.formatHeight) != nil {
+            savedFormatWidth = defaults.integer(forKey: DefaultsKey.formatWidth)
+            savedFormatHeight = defaults.integer(forKey: DefaultsKey.formatHeight)
+        }
+        if defaults.object(forKey: DefaultsKey.frameRate) != nil {
+            savedFrameRate = defaults.integer(forKey: DefaultsKey.frameRate)
+        }
+        if defaults.object(forKey: DefaultsKey.portraitAudioMeter) != nil {
+            portraitAudioMeterEnabled = defaults.bool(forKey: DefaultsKey.portraitAudioMeter)
+            portraitMeterEnabled = portraitAudioMeterEnabled
         }
         super.init()
         let center = NotificationCenter.default
@@ -434,6 +470,7 @@ final class CameraSession: NSObject, ObservableObject {
         _ = monitorProcessor
         monitorProcessor.setPeakingSensitivity(peakingSensitivity)
         monitorProcessor.setZebraThreshold(zebraThreshold)
+        monitorProcessor.setPeakingColor(peakingColor)
     }
 
     deinit {
@@ -1161,9 +1198,19 @@ final class CameraSession: NSObject, ObservableObject {
                 try device.lockForConfiguration()
                 defer { device.unlockForConfiguration() }
 
+                // Keep the user's frame rate across resolution changes
+                // when the new format supports it, like Apple's
+                // retained format settings. Read it before swapping
+                // the format, which can reset the frame duration.
+                let currentDuration = device.activeVideoMinFrameDuration.seconds
+                let currentFPS = currentDuration.isFinite && currentDuration > 0
+                    ? Int((1.0 / currentDuration).rounded())
+                    : 30
+                let retainedFPS = savedFrameRate ?? currentFPS
+
                 device.activeFormat = format
                 let ranges = format.videoSupportedFrameRateRanges
-                let candidates = [30, 24, 25, 48, 50, 60, 100, 120, 200, 240]
+                let candidates = [retainedFPS, 30, 24, 25, 48, 50, 60, 100, 120, 200, 240]
                 let preferredFPS = candidates.first { fps in
                     ranges.contains {
                         Double(fps) >= $0.minFrameRate && Double(fps) <= $0.maxFrameRate
@@ -1178,6 +1225,12 @@ final class CameraSession: NSObject, ObservableObject {
 
                 self.publishDeviceSnapshot(device)
                 let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                // User-initiated change: persist resolution + fps.
+                self.persistFormatPreference(
+                    width: Int(dimensions.width),
+                    height: Int(dimensions.height),
+                    framesPerSecond: preferredFPS
+                )
                 self.publishStatus("拍摄格式已切换为 \(dimensions.width)×\(dimensions.height)。")
             } catch {
                 self.publishStatus("切换拍摄格式失败：\(error.localizedDescription)")
@@ -1205,6 +1258,16 @@ final class CameraSession: NSObject, ObservableObject {
                 let duration = CMTime(value: 1, timescale: CMTimeScale(framesPerSecond))
                 device.activeVideoMinFrameDuration = duration
                 device.activeVideoMaxFrameDuration = duration
+                // User-initiated change: persist fps with the current
+                // resolution so both survive relaunch.
+                let dimensions = CMVideoFormatDescriptionGetDimensions(
+                    device.activeFormat.formatDescription
+                )
+                self.persistFormatPreference(
+                    width: Int(dimensions.width),
+                    height: Int(dimensions.height),
+                    framesPerSecond: framesPerSecond
+                )
                 DispatchQueue.main.async {
                     self.frameRate = framesPerSecond
                     self.status = "帧率已设置为 \(framesPerSecond) fps。"
@@ -1452,6 +1515,76 @@ final class CameraSession: NSObject, ObservableObject {
         monitorProcessor.setZebraThreshold(zebraThreshold)
     }
 
+    func setPeakingColor(_ color: CameraPeakingColor) {
+        peakingColor = color
+        UserDefaults.standard.set(color.rawValue, forKey: DefaultsKey.peakingColor)
+        monitorProcessor.setPeakingColor(color)
+    }
+
+    /// Portrait main-UI audio meter toggle. Turning it on starts mic
+    /// metering before recording (adding the mic input if needed);
+    /// turning it off stops metering unless a recording is running.
+    func setPortraitAudioMeterEnabled(_ enabled: Bool) {
+        guard enabled != portraitAudioMeterEnabled else { return }
+        portraitAudioMeterEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.portraitAudioMeter)
+        guard enabled else {
+            sessionQueue.async { [weak self] in
+                guard let self else { return }
+                self.portraitMeterEnabled = false
+                self.updateAudioMeterPolling()
+            }
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let granted: Bool
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized:
+                granted = true
+            case .notDetermined:
+                granted = await AVCaptureDevice.requestAccess(for: .audio)
+            default:
+                granted = false
+            }
+            guard granted else {
+                await MainActor.run {
+                    self.portraitAudioMeterEnabled = false
+                    UserDefaults.standard.set(false, forKey: DefaultsKey.portraitAudioMeter)
+                    self.status = "没有麦克风权限，音频表无法监测。"
+                }
+                return
+            }
+            self.sessionQueue.async { [weak self] in
+                guard let self else { return }
+                self.portraitMeterEnabled = true
+                if self.isConfigured {
+                    // Metering reads the movie output's audio channels,
+                    // which only exist once the mic input is in the
+                    // session; add it now instead of at first record.
+                    let hadMicInput = self.audioInput != nil
+                    self.addMicrophoneInputIfNeeded()
+                    if !hadMicInput && self.audioInput != nil {
+                        self.updateMonitorConnection()
+                        self.applyRecordingSettings()
+                    }
+                    do {
+                        try AVAudioSession.sharedInstance().setCategory(
+                            .playAndRecord,
+                            mode: .videoRecording,
+                            options: [.defaultToSpeaker]
+                        )
+                        try AVAudioSession.sharedInstance().setActive(true)
+                        self.applyPreferredAudioInput()
+                    } catch {
+                        self.publishStatus("音频会话启动失败，音频表可能没有读数。")
+                    }
+                }
+                self.updateAudioMeterPolling()
+            }
+        }
+    }
+
     func setTimecodeMode(_ mode: CameraTimecodeMode) {
         timecodeMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: DefaultsKey.timecodeMode)
@@ -1555,8 +1688,10 @@ final class CameraSession: NSObject, ObservableObject {
                 .appendingPathExtension("mov")
             self.movieOutput.startRecording(to: url, recordingDelegate: self.recordingDelegate)
             if microphoneGranted {
+                // Force-start: isRecording may not read true yet in
+                // the same runloop turn as startRecording.
                 self.startAudioMeterPolling()
-            } else {
+            } else if !self.portraitMeterEnabled {
                 self.stopAudioMeterPolling()
             }
             DispatchQueue.main.async {
@@ -1570,7 +1705,8 @@ final class CameraSession: NSObject, ObservableObject {
     func stopRecording() {
         sessionQueue.async { [weak self] in
             guard let self, self.movieOutput.isRecording else { return }
-            self.stopAudioMeterPolling()
+            // Metering keeps running until finishRecording, and after
+            // it too if the portrait audio meter is on.
             self.movieOutput.stopRecording()
             self.publishStatus("正在完成视频文件…")
         }
@@ -1634,6 +1770,27 @@ final class CameraSession: NSObject, ObservableObject {
             self.applyRecordingSettings()
             self.session.startRunning()
 
+            // Portrait audio meter was left on: resume pre-record
+            // metering (mic input + audio session) right away.
+            if self.portraitMeterEnabled,
+               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+                self.addMicrophoneInputIfNeeded()
+                self.updateMonitorConnection()
+                self.applyRecordingSettings()
+                do {
+                    try AVAudioSession.sharedInstance().setCategory(
+                        .playAndRecord,
+                        mode: .videoRecording,
+                        options: [.defaultToSpeaker]
+                    )
+                    try AVAudioSession.sharedInstance().setActive(true)
+                    self.applyPreferredAudioInput()
+                } catch {
+                    self.publishStatus("音频会话启动失败，音频表可能没有读数。")
+                }
+                self.updateAudioMeterPolling()
+            }
+
             DispatchQueue.main.async {
                 self.cameraPosition = .back
                 self.deviceName = "后置摄像头"
@@ -1658,12 +1815,24 @@ final class CameraSession: NSObject, ObservableObject {
         session.commitConfiguration()
     }
 
+    /// Session-queue only. Metering runs while recording, or whenever
+    /// the portrait audio meter is on (pre-record monitoring).
+    private func updateAudioMeterPolling() {
+        if movieOutput.isRecording || portraitMeterEnabled {
+            if audioMeterTimer == nil {
+                startAudioMeterPolling()
+            }
+        } else {
+            stopAudioMeterPolling()
+        }
+    }
+
     private func startAudioMeterPolling() {
         stopAudioMeterPolling()
         let timer = DispatchSource.makeTimerSource(queue: sessionQueue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(100), leeway: .milliseconds(20))
         timer.setEventHandler { [weak self] in
-            guard let self, self.movieOutput.isRecording,
+            guard let self,
                   let connection = self.movieOutput.connections.first(where: { connection in
                     connection.inputPorts.contains(where: { $0.mediaType == .audio })
                 }) else {
@@ -1708,6 +1877,20 @@ final class CameraSession: NSObject, ObservableObject {
         let supportsHDR: Bool
     }
 
+    /// Session-queue only. Records a user-chosen resolution / frame
+    /// rate so it is restored on launch and camera/lens switches.
+    /// Only called from setCaptureFormat / setFrameRate — automatic
+    /// fallbacks must never overwrite the saved choice.
+    private func persistFormatPreference(width: Int, height: Int, framesPerSecond: Int) {
+        savedFormatWidth = width
+        savedFormatHeight = height
+        savedFrameRate = framesPerSecond
+        let defaults = UserDefaults.standard
+        defaults.set(width, forKey: DefaultsKey.formatWidth)
+        defaults.set(height, forKey: DefaultsKey.formatHeight)
+        defaults.set(framesPerSecond, forKey: DefaultsKey.frameRate)
+    }
+
     private func currentFormatPreference() -> FormatPreference? {
         guard let device = activeDevice else { return nil }
         let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
@@ -1726,9 +1909,10 @@ final class CameraSession: NSObject, ObservableObject {
     /// thumbnail-sized 192×144 format, which made the preview blurry
     /// and the remaining-time estimate absurd, so the format must
     /// always be chosen deliberately:
-    ///   1. match the previous resolution/fps (camera/lens switch),
-    ///   2. else 3840×2160 at 30 fps, else 1920×1080 at 30 fps,
-    ///   3. else the largest format up to 4K that supports 30 fps.
+    ///   1. the user's saved resolution/fps, when supported,
+    ///   2. match the previous resolution/fps (camera/lens switch),
+    ///   3. else 3840×2160 at 30 fps, else 1920×1080 at 30 fps,
+    ///   4. else the largest format up to 4K that supports 30 fps.
     /// Session-queue only. Also pins the frame duration to the
     /// chosen fps, replacing the old applyDefaultFrameRate call.
     private func applyPreferredFormat(
@@ -1761,7 +1945,28 @@ final class CameraSession: NSObject, ObservableObject {
         var chosen: CameraFormatOption?
         var chosenFPS = 30
 
-        if let preference {
+        // The user's saved resolution/fps wins over every default,
+        // including on camera/lens switches. If this device cannot
+        // do it, fall through to matching/defaults below without
+        // overwriting the saved preference.
+        if let savedFormatWidth, let savedFormatHeight {
+            let savedFPS = savedFrameRate ?? preference?.framesPerSecond ?? 30
+            // Prefer the exact saved resolution + fps; if only the
+            // fps is unsupported here, keep the resolution at the
+            // closest sensible rate rather than dropping both.
+            for fps in [savedFPS, preference?.framesPerSecond ?? 30, 30] where chosen == nil {
+                let saved = options.filter { option in
+                    option.width == savedFormatWidth
+                        && option.height == savedFormatHeight
+                        && supportsFPS(option, fps)
+                }
+                if let match = best(saved, preferHDR: preference?.supportsHDR ?? true) {
+                    chosen = match
+                    chosenFPS = fps
+                }
+            }
+        }
+        if chosen == nil, let preference {
             let matching = options.filter { option in
                 option.width == preference.width
                     && option.height == preference.height
@@ -1910,7 +2115,11 @@ final class CameraSession: NSObject, ObservableObject {
     }
 
     private func finishRecording(at temporaryURL: URL, error: Error?) {
-        stopAudioMeterPolling()
+        // Keep metering alive after recording if the portrait audio
+        // meter is on; otherwise this stops the timer and zeroes it.
+        sessionQueue.async { [weak self] in
+            self?.updateAudioMeterPolling()
+        }
         guard error == nil else {
             let message = error?.localizedDescription ?? "未知错误"
             DispatchQueue.main.async {
