@@ -74,6 +74,7 @@ struct PortraitCameraLayout: View {
     @State private var isCharging = false
     @State private var freeBytes: Int64 = 0
     @State private var toastMessage: String?
+    @State private var zoomSliderOpen = false
 
     /// Dark chrome color used by Apple's pills / cards / toolbar.
     private var chromeColor: Color { Color(white: 0.16).opacity(0.92) }
@@ -129,8 +130,47 @@ struct PortraitCameraLayout: View {
                         .position(x: previewRect.maxX - 72, y: previewRect.minY + 26)
                 }
 
+                // Tally light: red border around the preview card while
+                // recording, like Apple's recording indicator.
+                if camera.isRecording {
+                    RoundedRectangle(
+                        cornerRadius: PortraitPreviewGeometry.cornerRadius,
+                        style: .continuous
+                    )
+                    .stroke(Color.red.opacity(0.92), lineWidth: 2.5)
+                    .frame(width: previewRect.width, height: previewRect.height)
+                    .position(x: previewRect.midX, y: previewRect.midY)
+                    .allowsHitTesting(false)
+                }
+
                 focalSelector
                     .position(x: fullSize.width / 2, y: previewRect.maxY - 76)
+
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        zoomSliderOpen.toggle()
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(zoomSliderOpen ? .yellow : .white.opacity(0.95))
+                        .frame(width: 44, height: 44)
+                        .background(chromeColor, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .position(x: previewRect.maxX - 36, y: previewRect.maxY - 76)
+                .accessibilityLabel("连续变焦")
+
+                if zoomSliderOpen {
+                    ZoomSliderView(camera: camera, height: 200)
+                        .position(
+                            x: previewRect.maxX - 44,
+                            y: previewRect.maxY - 76 - 190
+                        )
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .zIndex(2)
+                }
 
                 toolbarRow
                     .frame(
@@ -240,7 +280,8 @@ struct PortraitCameraLayout: View {
                     ? String(format: "%.1fEV", camera.exposureTargetBias)
                     : shutterAngleLabel,
                 symbol: "plusminus.circle",
-                isManual: camera.exposureMode == .manual
+                isManual: camera.exposureMode == .manual,
+                reset: { camera.resetExposure() }
             ) { onOpenControls(.exposure) }
 
             Spacer(minLength: 6)
@@ -248,7 +289,8 @@ struct PortraitCameraLayout: View {
             statusPill(
                 value: camera.focusMode == .automatic ? "AF" : "MF",
                 symbol: "viewfinder",
-                isManual: camera.focusMode == .manual
+                isManual: camera.focusMode == .manual,
+                reset: { camera.resetFocus() }
             ) { onOpenControls(.focus) }
 
             Spacer(minLength: 6)
@@ -256,7 +298,8 @@ struct PortraitCameraLayout: View {
             statusPill(
                 value: "\(Int(camera.whiteBalanceKelvin.rounded()))K",
                 symbol: "thermometer.medium",
-                isManual: camera.whiteBalanceMode == .manual
+                isManual: camera.whiteBalanceMode == .manual,
+                reset: { camera.resetWhiteBalance() }
             ) { onOpenControls(.whiteBalance) }
 
             Spacer(minLength: 6)
@@ -264,34 +307,40 @@ struct PortraitCameraLayout: View {
             statusPill(
                 value: String(format: "%.0f", camera.whiteBalanceTint),
                 symbol: "drop",
-                isManual: camera.whiteBalanceMode == .manual
+                isManual: camera.whiteBalanceMode == .manual,
+                reset: { camera.resetWhiteBalance() }
             ) { onOpenControls(.whiteBalance) }
         }
     }
 
+    /// Single tap opens the control; double tap resets it to auto,
+    /// matching Apple's double-tap-to-reset behavior.
     private func statusPill(
         value: String,
         symbol: String,
         isManual: Bool,
+        reset: @escaping () -> Void,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
-                Text(value)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(isManual ? .yellow : .white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: PortraitPreviewGeometry.pillsHeight)
-            .background(chromeColor, in: Capsule())
-            .contentShape(Capsule())
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.65))
+            Text(value)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(isManual ? .yellow : .white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 9)
+        .frame(height: PortraitPreviewGeometry.pillsHeight)
+        .background(chromeColor, in: Capsule())
+        .contentShape(Capsule())
+        .gesture(
+            TapGesture(count: 2)
+                .onEnded { reset() }
+                .exclusively(before: TapGesture().onEnded { action() })
+        )
     }
 
     private var shutterAngleLabel: String {
@@ -901,6 +950,53 @@ struct PortraitSettingsView: View {
                         }
                     }
 
+                    settingsCard(title: "通用") {
+                        settingRow(title: "方向锁定") {
+                            Picker("方向锁定", selection: Binding(
+                                get: { camera.orientationLock },
+                                set: { camera.setOrientationLock($0) }
+                            )) {
+                                ForEach(CameraOrientationLock.allCases) { lock in
+                                    Text(lock.title).tag(lock)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.white)
+                        }
+                        rowDivider
+                        settingRow(title: "镜像前置摄像头") {
+                            Toggle("", isOn: Binding(
+                                get: { camera.mirrorFrontCamera },
+                                set: { camera.setMirrorFrontCamera($0) }
+                            ))
+                            .labelsHidden()
+                            .tint(.yellow)
+                            .disabled(camera.isRecording)
+                        }
+                    }
+
+                    settingsCard(title: "音频") {
+                        settingRow(title: "音频输入") {
+                            Picker("音频输入", selection: Binding(
+                                get: { camera.selectedAudioInputUID },
+                                set: { camera.setAudioInput(uid: $0) }
+                            )) {
+                                Text("自动").tag(String?.none)
+                                ForEach(camera.audioInputs) { input in
+                                    Text(input.name).tag(String?.some(input.id))
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.white)
+                            .disabled(camera.isRecording)
+                        }
+                        Text("当前输入：\(camera.currentAudioInputName)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                    }
+
                     Text(recordingSettingsNote)
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.48))
@@ -913,6 +1009,7 @@ struct PortraitSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(red: 0.035, green: 0.035, blue: 0.04))
         .preferredColorScheme(.dark)
+        .onAppear { camera.refreshAudioInputs() }
     }
 
     /// Honest availability note: options the hardware cannot do (ProRes,

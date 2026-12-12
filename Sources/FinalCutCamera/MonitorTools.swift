@@ -262,8 +262,13 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
         }
 
         if (zebra > 0.5 && luma > 0.95) {
+            // Apple-style overexposure warning: red diagonal hash stripes
+            // over clipped highlights, transparent between stripes so the
+            // underlying image still shows through.
             float stripe = step(0.5, fract((destCoord().x + destCoord().y) / 16.0 + phase));
-            result = vec4(vec3(stripe), 1.0);
+            if (stripe > 0.5) {
+                result = vec4(1.0, 0.08, 0.08, 1.0);
+            }
         }
 
         if (peaking > 0.5) {
@@ -273,7 +278,8 @@ final class MonitorFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBuffe
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, 2.0)).rgb)));
             edge = max(edge, abs(luma - monitorLuma(sample(src, coord + vec2(0.0, -2.0)).rgb)));
             if (edge > 0.09) {
-                result = vec4(1.0, 0.12, 0.18, 1.0);
+                // Apple-style focus peaking: lime green outline.
+                result = vec4(0.45, 1.0, 0.10, 1.0);
             }
         }
 

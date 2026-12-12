@@ -276,11 +276,9 @@ struct LandscapeControlsPanel: View {
                             .foregroundStyle(.white.opacity(0.42))
                             .padding(.horizontal, 12)
                             .padding(.bottom, 3)
-                        whiteBalancePreset("日光", kelvin: 5600, symbol: "sun.max")
-                        whiteBalancePreset("阴影", kelvin: 7000, symbol: "sun.haze")
-                        whiteBalancePreset("多云", kelvin: 6000, symbol: "cloud.sun")
-                        whiteBalancePreset("钨丝灯", kelvin: 3200, symbol: "lightbulb")
-                        whiteBalancePreset("荧光灯", kelvin: 4000, symbol: "light.beacon.max")
+                        ForEach(WhiteBalancePreset.all) { preset in
+                            whiteBalancePreset(preset)
+                        }
                     }
                 }
                 .padding(7)
@@ -355,20 +353,38 @@ struct LandscapeControlsPanel: View {
         switch selectedSection {
         case .exposure:
             if camera.exposureMode == .manual {
-                HStack(spacing: 8) {
-                    LandscapeValueDial(
-                        title: "快门",
-                        valueText: shutterLabel,
-                        value: Binding(get: { camera.shutterSeconds }, set: { camera.setShutterDuration($0) }),
-                        range: camera.minimumShutterSeconds...max(camera.minimumShutterSeconds + 0.0001, camera.maximumShutterSeconds)
-                    )
-                    LandscapeValueDial(
-                        title: "ISO",
-                        valueText: String(format: "%.0f", camera.iso),
-                        value: Binding(get: { camera.iso }, set: { camera.setISO($0) }),
-                        range: camera.minimumISO...max(camera.minimumISO + 1, camera.maximumISO),
-                        step: 1
-                    )
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        LandscapeValueDial(
+                            title: "快门",
+                            valueText: shutterLabel,
+                            value: Binding(get: { camera.shutterSeconds }, set: { camera.setShutterDuration($0) }),
+                            range: camera.minimumShutterSeconds...max(camera.minimumShutterSeconds + 0.0001, camera.maximumShutterSeconds),
+                            onDoubleTapTitle: { camera.resetExposure() }
+                        )
+                        LandscapeValueDial(
+                            title: "ISO",
+                            valueText: String(format: "%.0f", camera.iso),
+                            value: Binding(get: { camera.iso }, set: { camera.setISO($0) }),
+                            range: camera.minimumISO...max(camera.minimumISO + 1, camera.maximumISO),
+                            step: 1,
+                            onDoubleTapTitle: { camera.resetExposure() }
+                        )
+                    }
+                    Button {
+                        camera.setShutterAngle180()
+                    } label: {
+                        Text("180° 快门（1/\(2 * max(camera.frameRate, 1))）")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.yellow)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(.yellow.opacity(0.14), in: Capsule())
+                            .overlay(Capsule().stroke(.yellow.opacity(0.35), lineWidth: 1))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 LandscapeValueDial(
@@ -391,7 +407,8 @@ struct LandscapeControlsPanel: View {
                             set: { camera.setWhiteBalance(temperature: $0, tint: camera.whiteBalanceTint) }
                         ),
                         range: 2000...10000,
-                        step: 50
+                        step: 50,
+                        onDoubleTapTitle: { camera.resetWhiteBalance() }
                     )
                     LandscapeValueDial(
                         title: "色调",
@@ -401,7 +418,8 @@ struct LandscapeControlsPanel: View {
                             set: { camera.setWhiteBalance(temperature: camera.whiteBalanceKelvin, tint: $0) }
                         ),
                         range: -150...150,
-                        step: 1
+                        step: 1,
+                        onDoubleTapTitle: { camera.resetWhiteBalance() }
                     )
                 }
             } else {
@@ -415,7 +433,8 @@ struct LandscapeControlsPanel: View {
                     valueText: String(format: "%.2f", camera.focusPosition),
                     value: Binding(get: { camera.focusPosition }, set: { camera.setFocusPosition($0) }),
                     range: 0...1,
-                    step: 0.01
+                    step: 0.01,
+                    onDoubleTapTitle: { camera.resetFocus() }
                 )
             } else {
                 autoSummary(title: "自动对焦", value: "轻点取景画面选择焦点")
@@ -451,6 +470,7 @@ struct LandscapeControlsPanel: View {
             }
 
         case .format:
+            ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -543,10 +563,62 @@ struct LandscapeControlsPanel: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.48))
             }
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("方向锁定")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("方向锁定", selection: Binding(
+                        get: { camera.orientationLock },
+                        set: { camera.setOrientationLock($0) }
+                    )) {
+                        ForEach(CameraOrientationLock.allCases) { lock in
+                            Text(lock.title).tag(lock)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("音频输入")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Picker("音频输入", selection: Binding(
+                        get: { camera.selectedAudioInputUID },
+                        set: { camera.setAudioInput(uid: $0) }
+                    )) {
+                        Text("自动").tag(String?.none)
+                        ForEach(camera.audioInputs) { input in
+                            Text(input.name).tag(String?.some(input.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(.white)
+                    .disabled(camera.isRecording)
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("镜像前置")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Toggle("", isOn: Binding(
+                        get: { camera.mirrorFrontCamera },
+                        set: { camera.setMirrorFrontCamera($0) }
+                    ))
+                    .labelsHidden()
+                    .tint(.yellow)
+                    .disabled(camera.isRecording)
+                }
+                Spacer(minLength: 0)
+            }
+            Text("当前音频输入：\(camera.currentAudioInputName)")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.48))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .onAppear { camera.refreshAudioInputs() }
         }
     }
 
@@ -599,22 +671,21 @@ struct LandscapeControlsPanel: View {
         .buttonStyle(.plain)
     }
 
-    private func whiteBalancePreset(_ title: String, kelvin: Double, symbol: String) -> some View {
+    private func whiteBalancePreset(_ preset: WhiteBalancePreset) -> some View {
         Button {
-            camera.setWhiteBalanceMode(.manual)
-            camera.setWhiteBalance(temperature: kelvin, tint: 0)
+            camera.applyWhiteBalancePreset(preset)
             withAnimation(.easeOut(duration: 0.16)) {
                 showModeMenu = false
             }
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: symbol)
+                Image(systemName: preset.symbol)
                     .font(.system(size: 14, weight: .medium))
                     .frame(width: 18)
-                Text("\(title)（\(Int(kelvin))K）")
+                Text("\(preset.title)（\(Int(preset.kelvin))K）")
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
-                if camera.whiteBalanceMode == .manual && abs(camera.whiteBalanceKelvin - kelvin) < 60 {
+                if camera.whiteBalanceMode == .manual && abs(camera.whiteBalanceKelvin - preset.kelvin) < 60 {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .bold))
                 }
@@ -708,6 +779,7 @@ private struct LandscapeValueDial: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     var step: Double? = nil
+    var onDoubleTapTitle: (() -> Void)? = nil
 
     @State private var dragValue: Double?
 
@@ -722,6 +794,8 @@ private struct LandscapeValueDial: View {
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.67))
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { onDoubleTapTitle?() }
                 Spacer(minLength: 3)
                 Text(valueText)
                     .font(.system(size: 15, weight: .semibold, design: .rounded))

@@ -4,27 +4,33 @@ import UIKit
 
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
-    let onFocus: (CGPoint) -> Void
+    /// (devicePoint, layerPoint) for a single tap: focus + meter.
+    let onTap: (CGPoint, CGPoint) -> Void
+    /// (devicePoint, layerPoint) for touch-and-hold: AE/AF lock.
+    let onLongPress: (CGPoint, CGPoint) -> Void
     var onRotationAngleChange: ((CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.previewLayer.videoGravity = .resizeAspectFill
         view.configure(with: session)
-        view.onFocus = onFocus
+        view.onTap = onTap
+        view.onLongPress = onLongPress
         view.onRotationAngleChange = onRotationAngleChange
         return view
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
         uiView.configure(with: session)
-        uiView.onFocus = onFocus
+        uiView.onTap = onTap
+        uiView.onLongPress = onLongPress
         uiView.onRotationAngleChange = onRotationAngleChange
     }
 }
 
 final class PreviewView: UIView {
-    var onFocus: ((CGPoint) -> Void)?
+    var onTap: ((CGPoint, CGPoint) -> Void)?
+    var onLongPress: ((CGPoint, CGPoint) -> Void)?
     var onRotationAngleChange: ((CGFloat) -> Void)?
 
     private var observedSession: AVCaptureSession?
@@ -96,7 +102,16 @@ final class PreviewView: UIView {
 
     private func installFocusGesture() {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        let longPress = UILongPressGestureRecognizer(
+            target: self,
+            action: #selector(handleLongPress(_:))
+        )
+        longPress.minimumPressDuration = 0.45
+        // A touch-and-hold must not also fire the tap (which would
+        // immediately unlock what the long press just locked).
+        tap.require(toFail: longPress)
         addGestureRecognizer(tap)
+        addGestureRecognizer(longPress)
     }
 
     private func refreshRotationCoordinator() {
@@ -149,6 +164,92 @@ final class PreviewView: UIView {
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         let layerPoint = recognizer.location(in: self)
         let devicePoint = previewLayer.captureDevicePointConverted(fromLayerPoint: layerPoint)
-        onFocus?(devicePoint)
+        onTap?(devicePoint, layerPoint)
+    }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        let layerPoint = recognizer.location(in: self)
+        let devicePoint = previewLayer.captureDevicePointConverted(fromLayerPoint: layerPoint)
+        onLongPress?(devicePoint, layerPoint)
+    }
+}
+
+
+/// Vertical continuous-zoom slider with focal-length readout, shared
+/// by portrait (right edge of the preview card) and landscape (inside
+/// the viewfinder). Log-scale mapping so the low end gets fine control.
+struct ZoomSliderView: View {
+    @ObservedObject var camera: CameraSession
+    var height: CGFloat = 220
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(camera.focalLengthText)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(.yellow)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 52)
+
+            Image(systemName: "plus.magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+
+            GeometryReader { geometry in
+                let trackHeight = geometry.size.height
+                let fraction = zoomFraction
+                ZStack {
+                    Capsule()
+                        .fill(.white.opacity(0.22))
+                        .frame(width: 4, height: trackHeight)
+                    Capsule()
+                        .fill(.yellow)
+                        .frame(width: 4, height: max(4, trackHeight * fraction))
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 22, height: 22)
+                        .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
+                        .offset(y: (0.5 - fraction) * max(0, trackHeight - 22))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { gesture in
+                            let normalized = 1 - min(
+                                max(gesture.location.y / max(trackHeight, 1), 0),
+                                1
+                            )
+                            camera.setZoomFactor(zoom(forFraction: normalized))
+                        }
+                )
+            }
+            .frame(width: 44, height: height)
+
+            Image(systemName: "minus.magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
+        .background(.black.opacity(0.45), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("连续变焦")
+        .accessibilityValue(camera.focalLengthText)
+    }
+
+    private var zoomFraction: CGFloat {
+        let maxZoom = max(camera.maximumZoomFactor, 1.01)
+        let fraction = log(max(camera.zoomFactor, 1)) / log(maxZoom)
+        return CGFloat(min(max(fraction, 0), 1))
+    }
+
+    private func zoom(forFraction fraction: CGFloat) -> Double {
+        let maxZoom = max(camera.maximumZoomFactor, 1.01)
+        return exp(Double(min(max(fraction, 0), 1)) * log(maxZoom))
     }
 }

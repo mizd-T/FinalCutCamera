@@ -100,6 +100,54 @@ enum CameraStabilization: String, CaseIterable, Identifiable {
     var cropsFrame: Bool { self == .cinematic || self == .cinematicExtended }
 }
 
+/// Interface orientation lock, like Apple's orientation setting.
+enum CameraOrientationLock: String, CaseIterable, Identifiable {
+    case automatic
+    case portrait
+    case landscapeLeft
+    case landscapeRight
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .automatic: return "自动"
+        case .portrait: return "竖屏"
+        case .landscapeLeft: return "横屏左"
+        case .landscapeRight: return "横屏右"
+        }
+    }
+    var interfaceOrientationMask: UIInterfaceOrientationMask {
+        switch self {
+        case .automatic: return .allButUpsideDown
+        case .portrait: return .portrait
+        case .landscapeLeft: return .landscapeLeft
+        case .landscapeRight: return .landscapeRight
+        }
+    }
+}
+
+/// One selectable audio input (built-in mic, wired headset, USB mic…).
+struct AudioInputOption: Identifiable, Hashable {
+    let id: String // AVAudioSessionPortDescription.uid
+    let name: String
+}
+
+/// Fixed white-balance presets, as in Apple's manual controls.
+struct WhiteBalancePreset: Identifiable {
+    let title: String
+    let kelvin: Double
+    let symbol: String
+    var id: String { title }
+
+    static let all: [WhiteBalancePreset] = [
+        WhiteBalancePreset(title: "日光", kelvin: 5600, symbol: "sun.max"),
+        WhiteBalancePreset(title: "阴天", kelvin: 6500, symbol: "cloud.sun"),
+        WhiteBalancePreset(title: "阴影", kelvin: 7500, symbol: "sun.haze"),
+        WhiteBalancePreset(title: "钨丝灯", kelvin: 3200, symbol: "lightbulb"),
+        WhiteBalancePreset(title: "荧光灯", kelvin: 4000, symbol: "light.beacon.max")
+    ]
+}
+
 struct CameraLensOption: Identifiable, Hashable {
     let id: String
     let title: String
@@ -168,6 +216,15 @@ final class CameraSession: NSObject, ObservableObject {
     @Published private(set) var availableColorSpaces: [CameraColorSpace] = [.sdr]
     @Published private(set) var availableStabilizationModes: [CameraStabilization] = [.off, .standard]
     @Published private(set) var monitorTools: MonitorTools = []
+    /// AE/AF locked via touch-and-hold on the preview.
+    @Published private(set) var aeAfLocked = false
+    @Published private(set) var orientationLock: CameraOrientationLock = .automatic
+    /// Mirror front-camera recordings to match the preview.
+    @Published private(set) var mirrorFrontCamera = true
+    @Published private(set) var audioInputs: [AudioInputOption] = []
+    /// nil = automatic routing (system picks the input).
+    @Published private(set) var selectedAudioInputUID: String?
+    @Published private(set) var currentAudioInputName = "内置麦克风"
     /// Pure-SwiftUI guide overlays, shared by portrait and landscape so
     /// they survive rotation like the frame-processed monitor tools.
     @Published var gridEnabled = false
@@ -196,6 +253,8 @@ final class CameraSession: NSObject, ObservableObject {
     private var exposureIsManual = false
     private var whiteBalanceIsManual = false
     private var focusIsManual = false
+    /// Session-queue confined mirror of `aeAfLocked`.
+    private var aeAfLockActive = false
     private var notificationObservers: [NSObjectProtocol] = []
     private var thumbnailSourceURL: URL?
     /// Session-queue confined mirrors of the published recording settings.
@@ -211,6 +270,9 @@ final class CameraSession: NSObject, ObservableObject {
         static let codec = "recording.codec"
         static let colorSpace = "recording.colorSpace"
         static let stabilization = "recording.stabilization"
+        static let orientationLock = "settings.orientationLock"
+        static let mirrorFrontCamera = "settings.mirrorFrontCamera"
+        static let audioInputUID = "settings.audioInputUID"
     }
 
     private lazy var recordingDelegate = MovieRecordingDelegate { [weak self] url, error in
@@ -242,6 +304,14 @@ final class CameraSession: NSObject, ObservableObject {
             currentStabilization = restored
             stabilization = restored
         }
+        if let raw = defaults.string(forKey: DefaultsKey.orientationLock),
+           let restored = CameraOrientationLock(rawValue: raw) {
+            orientationLock = restored
+        }
+        if defaults.object(forKey: DefaultsKey.mirrorFrontCamera) != nil {
+            mirrorFrontCamera = defaults.bool(forKey: DefaultsKey.mirrorFrontCamera)
+        }
+        selectedAudioInputUID = defaults.string(forKey: DefaultsKey.audioInputUID)
         super.init()
         let center = NotificationCenter.default
         notificationObservers.append(
@@ -292,6 +362,17 @@ final class CameraSession: NSObject, ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 self?.restartSessionIfNeeded()
+            }
+        )
+        // Audio route changes (headset plugged in/out) refresh the
+        // input list shown in settings.
+        notificationObservers.append(
+            center.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refreshAudioInputs()
             }
         )
         // Create the monitor processor now, on one thread, rather than
@@ -428,6 +509,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.exposureIsManual = false
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
+            self.aeAfLockActive = false
             self.session.commitConfiguration()
             self.updateMonitorConnection()
             self.applyRecordingSettings()
@@ -446,6 +528,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.exposureMode = .automatic
                 self.whiteBalanceMode = .automatic
                 self.focusMode = .automatic
+                self.aeAfLocked = false
                 self.status = "摄像头已切换。"
             }
         }
@@ -478,6 +561,7 @@ final class CameraSession: NSObject, ObservableObject {
             self.exposureIsManual = false
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
+            self.aeAfLockActive = false
             self.session.commitConfiguration()
             self.updateMonitorConnection()
             self.applyRecordingSettings()
@@ -487,6 +571,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.exposureMode = .automatic
                 self.whiteBalanceMode = .automatic
                 self.focusMode = .automatic
+                self.aeAfLocked = false
                 self.status = "已切换到\(self.lensOptions.first(where: { $0.id == lensID })?.title ?? "后置镜头")。"
             }
         }
@@ -574,6 +659,231 @@ final class CameraSession: NSObject, ObservableObject {
         }
     }
 
+    /// Single tap on the preview: focus + meter at the point, or unlock
+    /// AE/AF if it was locked by a previous touch-and-hold.
+    func handlePreviewTap(at point: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.aeAfLockActive {
+                self.unlockAEAFOnQueue()
+            } else {
+                // focus(at:) re-dispatches onto the same serial queue.
+                self.focus(at: point)
+            }
+        }
+    }
+
+    /// Touch-and-hold on the preview: lock focus and exposure at the
+    /// point, like Apple's AE/AF lock. Only in auto modes; in manual
+    /// focus/exposure the values are already fixed by the user.
+    func lockAEAF(at point: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+            guard !self.exposureIsManual && !self.focusIsManual else {
+                self.publishStatus("手动曝光/对焦时无需锁定 AE/AF。")
+                return
+            }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = point
+                }
+                // .autoFocus focuses once at the point, then holds.
+                if device.isFocusModeSupported(.autoFocus) {
+                    device.focusMode = .autoFocus
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = point
+                }
+                if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+                device.unlockForConfiguration()
+            } catch {
+                self.publishStatus("锁定 AE/AF 失败：\(error.localizedDescription)")
+                return
+            }
+            self.aeAfLockActive = true
+            DispatchQueue.main.async { self.aeAfLocked = true }
+            self.publishStatus("AE/AF 已锁定，轻点画面解锁。")
+            // Let auto exposure settle on the new metering point, then
+            // freeze it. If the user unlocked meanwhile, do nothing.
+            self.sessionQueue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, self.aeAfLockActive,
+                      let device = self.activeDevice,
+                      device.isExposureModeSupported(.locked) else { return }
+                do {
+                    try device.lockForConfiguration()
+                    device.exposureMode = .locked
+                    device.unlockForConfiguration()
+                } catch {
+                    self.publishStatus("锁定曝光失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    /// Session-queue only. Returns focus/exposure to continuous auto.
+    private func unlockAEAFOnQueue() {
+        aeAfLockActive = false
+        DispatchQueue.main.async { self.aeAfLocked = false }
+        guard let device = activeDevice else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if !focusIsManual && device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            if !exposureIsManual && device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            publishStatus("AE/AF 已解锁。")
+        } catch {
+            publishStatus("解锁 AE/AF 失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Double-tap resets (Apple 1.1 behavior)
+
+    func resetExposure() {
+        setExposureMode(.automatic)
+        setExposureTargetBias(0)
+        publishStatus("曝光已重置为自动。")
+    }
+
+    func resetWhiteBalance() {
+        setWhiteBalanceMode(.automatic)
+        publishStatus("白平衡已重置为自动。")
+    }
+
+    func resetFocus() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.aeAfLockActive {
+                self.unlockAEAFOnQueue()
+            }
+        }
+        setFocusMode(.automatic)
+        publishStatus("对焦已重置为自动。")
+    }
+
+    /// Applies a fixed white-balance preset (tint 0), switching to
+    /// manual white balance. Serial session queue keeps the two steps
+    /// in order.
+    func applyWhiteBalancePreset(_ preset: WhiteBalancePreset) {
+        setWhiteBalanceMode(.manual)
+        setWhiteBalance(temperature: preset.kelvin, tint: 0)
+        publishStatus("白平衡预置：\(preset.title) \(Int(preset.kelvin))K。")
+    }
+
+    /// 180° shutter: exposure duration = 1 / (2 × frame rate).
+    func setShutterAngle180() {
+        let fps = max(frameRate, 1)
+        setShutterDuration(1.0 / (2.0 * Double(fps)))
+        publishStatus("快门已设为 180°（1/\(2 * fps)）。")
+    }
+
+    /// Equivalent focal length readout for the zoom slider, e.g.
+    /// "26 MM" on the wide lens, "1.5×" on the front camera.
+    /// Read from the main thread (published state).
+    var focalLengthText: String {
+        let base: Double?
+        switch selectedLensID {
+        case "ultraWide": base = 13
+        case "wide": base = 26
+        case "telephoto": base = 52
+        default: base = nil
+        }
+        if let base {
+            return "\(Int((base * zoomFactor).rounded())) MM"
+        }
+        return String(format: "%.1f×", zoomFactor)
+    }
+
+    // MARK: - Orientation lock / mirror / audio input settings
+
+    func setOrientationLock(_ lock: CameraOrientationLock) {
+        orientationLock = lock
+        UserDefaults.standard.set(lock.rawValue, forKey: DefaultsKey.orientationLock)
+        AppDelegate.orientationMask = lock.interfaceOrientationMask
+        // Ask the window scene to rotate into the locked orientation
+        // (or release the lock back to automatic).
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            if lock != .automatic {
+                scene.requestGeometryUpdate(
+                    .iOS(interfaceOrientations: lock.interfaceOrientationMask)
+                ) { _ in }
+            }
+        }
+        publishStatus(lock == .automatic ? "方向已设为自动。" : "方向已锁定为\(lock.title)。")
+    }
+
+    func setMirrorFrontCamera(_ mirrored: Bool) {
+        mirrorFrontCamera = mirrored
+        UserDefaults.standard.set(mirrored, forKey: DefaultsKey.mirrorFrontCamera)
+        sessionQueue.async { [weak self] in
+            self?.applyRecordingSettings()
+        }
+    }
+
+    /// Refreshes the selectable audio inputs. Safe to call from the
+    /// main thread when settings appear or the route changes.
+    func refreshAudioInputs() {
+        let audioSession = AVAudioSession.sharedInstance()
+        // availableInputs is only populated for categories that record.
+        if audioSession.category != .playAndRecord && audioSession.category != .record {
+            try? audioSession.setCategory(.playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker])
+        }
+        let inputs = (audioSession.availableInputs ?? []).map {
+            AudioInputOption(id: $0.uid, name: $0.portName)
+        }
+        audioInputs = inputs
+        if let preferred = audioSession.preferredInput {
+            currentAudioInputName = preferred.portName
+        } else if let current = audioSession.currentRoute.inputs.first {
+            currentAudioInputName = current.portName
+        } else {
+            currentAudioInputName = inputs.first?.name ?? "内置麦克风"
+        }
+        // A previously chosen input that is no longer connected falls
+        // back to automatic routing.
+        if let selectedAudioInputUID,
+           !inputs.contains(where: { $0.id == selectedAudioInputUID }) {
+            self.selectedAudioInputUID = nil
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.audioInputUID)
+        }
+    }
+
+    func setAudioInput(uid: String?) {
+        selectedAudioInputUID = uid
+        if let uid {
+            UserDefaults.standard.set(uid, forKey: DefaultsKey.audioInputUID)
+        } else {
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.audioInputUID)
+        }
+        applyPreferredAudioInput()
+        refreshAudioInputs()
+    }
+
+    /// Applies the persisted preferred input to the audio session.
+    /// Called before recording starts and when the setting changes.
+    func applyPreferredAudioInput() {
+        let audioSession = AVAudioSession.sharedInstance()
+        guard let uid = selectedAudioInputUID else {
+            try? audioSession.setPreferredInput(nil)
+            return
+        }
+        if let port = (audioSession.availableInputs ?? []).first(where: { $0.uid == uid }) {
+            do {
+                try audioSession.setPreferredInput(port)
+            } catch {
+                publishStatus("无法切换音频输入：\(error.localizedDescription)")
+            }
+        }
+    }
+
     func setExposureMode(_ mode: CameraExposureMode) {
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice else { return }
@@ -599,7 +909,11 @@ final class CameraSession: NSObject, ObservableObject {
                 }
 
                 self.exposureIsManual = mode == .manual
-                DispatchQueue.main.async { self.exposureMode = mode }
+                if mode == .manual { self.aeAfLockActive = false }
+                DispatchQueue.main.async {
+                    self.exposureMode = mode
+                    if mode == .manual { self.aeAfLocked = false }
+                }
                 self.publishDeviceSnapshot(device)
             } catch {
                 self.publishStatus("曝光设置失败：\(error.localizedDescription)")
@@ -750,7 +1064,11 @@ final class CameraSession: NSObject, ObservableObject {
                     device.setFocusModeLocked(lensPosition: device.lensPosition, completionHandler: nil)
                 }
                 self.focusIsManual = mode == .manual
-                DispatchQueue.main.async { self.focusMode = mode }
+                if mode == .manual { self.aeAfLockActive = false }
+                DispatchQueue.main.async {
+                    self.focusMode = mode
+                    if mode == .manual { self.aeAfLocked = false }
+                }
                 self.publishDeviceSnapshot(device)
             } catch {
                 self.publishStatus("对焦设置失败：\(error.localizedDescription)")
@@ -1003,6 +1321,10 @@ final class CameraSession: NSObject, ObservableObject {
             )
             connection.preferredVideoStabilizationMode = currentStabilization.avMode
         }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = activePosition == .front && mirrorFrontCamera
+        }
 
         let resolvedCodec = currentCodec
         let resolvedColorSpace = currentColorSpace
@@ -1110,6 +1432,7 @@ final class CameraSession: NSObject, ObservableObject {
                     options: [.defaultToSpeaker]
                 )
                 try AVAudioSession.sharedInstance().setActive(true)
+                self.applyPreferredAudioInput()
             } catch {
                 self.publishStatus("音频会话启动失败，将尝试继续录制：\(error.localizedDescription)")
             }

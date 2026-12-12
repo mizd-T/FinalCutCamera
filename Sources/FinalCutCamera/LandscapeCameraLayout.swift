@@ -18,6 +18,7 @@ struct LandscapeCameraLayout: View {
     @State private var selectedAspectRatio = "关闭"
     @State private var recordingStartedAt: Date?
     @State private var batteryPercent: Int?
+    @State private var zoomSliderOpen = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -144,6 +145,14 @@ struct LandscapeCameraLayout: View {
                 }
                 .padding(.trailing, 14)
 
+                if zoomSliderOpen {
+                    ZoomSliderView(camera: camera, height: min(200, previewHeight - 130))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .padding(.leading, 14)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .zIndex(2)
+                }
+
                 if activePanel == .monitor {
                     LandscapeMonitorPanel(
                         page: $monitorPage,
@@ -212,19 +221,48 @@ struct LandscapeCameraLayout: View {
     private var leftStatusRail: some View {
         VStack(spacing: 0) {
             VStack(spacing: 7) {
-                Button {
-                    selectedControl = .exposure
-                    togglePanel(.controls)
-                } label: {
-                    metricPill(camera.exposureMode == .automatic
-                        ? String(format: "%+.1f EV", camera.exposureTargetBias)
-                        : shutterAngleLabel, symbol: "timer")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("曝光设置")
+                metricPill(camera.exposureMode == .automatic
+                    ? String(format: "%+.1f EV", camera.exposureTargetBias)
+                    : shutterAngleLabel, symbol: "timer")
+                    .gesture(
+                        TapGesture(count: 2)
+                            .onEnded { camera.resetExposure() }
+                            .exclusively(before: TapGesture().onEnded {
+                                selectedControl = .exposure
+                                togglePanel(.controls)
+                            })
+                    )
+                    .accessibilityLabel("曝光设置，双击重置")
                 metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
+                    .gesture(
+                        TapGesture(count: 2)
+                            .onEnded { camera.resetFocus() }
+                            .exclusively(before: TapGesture().onEnded {
+                                selectedControl = .focus
+                                togglePanel(.controls)
+                            })
+                    )
+                    .accessibilityLabel("对焦设置，双击重置")
                 metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
+                    .gesture(
+                        TapGesture(count: 2)
+                            .onEnded { camera.resetWhiteBalance() }
+                            .exclusively(before: TapGesture().onEnded {
+                                selectedControl = .whiteBalance
+                                togglePanel(.controls)
+                            })
+                    )
+                    .accessibilityLabel("白平衡设置，双击重置")
                 metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
+                    .gesture(
+                        TapGesture(count: 2)
+                            .onEnded { camera.resetWhiteBalance() }
+                            .exclusively(before: TapGesture().onEnded {
+                                selectedControl = .whiteBalance
+                                togglePanel(.controls)
+                            })
+                    )
+                    .accessibilityLabel("色调设置，双击重置")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 32)
@@ -309,6 +347,12 @@ struct LandscapeCameraLayout: View {
             previewToolButton("slider.horizontal.3") {
                 selectedControl = .exposure
                 togglePanel(.controls)
+            }
+            previewToolDivider
+            previewToolButton("magnifyingglass") {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    zoomSliderOpen.toggle()
+                }
             }
         }
         .padding(.vertical, 9)
@@ -529,6 +573,7 @@ struct LandscapeCameraLayout: View {
         .frame(width: 50, height: 16, alignment: .leading)
         .background(.white.opacity(0.09), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
+        .contentShape(Capsule())
     }
 
     private func railButton(_ symbol: String, action: @escaping () -> Void) -> some View {

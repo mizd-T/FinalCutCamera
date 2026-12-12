@@ -127,6 +127,23 @@ struct CameraControlsView: View {
                     value: Binding(get: { camera.shutterSeconds }, set: { camera.setShutterDuration($0) }),
                     range: camera.minimumShutterSeconds...max(camera.minimumShutterSeconds + 0.0001, camera.maximumShutterSeconds)
                 )
+                Button {
+                    camera.setShutterAngle180()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "angle")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("180° 快门（1/\(2 * max(camera.frameRate, 1))）")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(.yellow)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(.yellow.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().stroke(.yellow.opacity(0.35), lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
             } else {
                 helperText("自动曝光已启用。轻点取景画面可对主体进行对焦与测光。")
             }
@@ -139,16 +156,30 @@ struct CameraControlsView: View {
                     set: { camera.setWhiteBalanceMode($0) }
                 )
             )
+            whiteBalancePresets
             if camera.whiteBalanceMode == .manual {
                 ruler(
                     title: "色温",
                     valueText: String(format: "%.0f K", camera.whiteBalanceKelvin),
-                    value: Binding(get: { camera.whiteBalanceKelvin }, set: { camera.setWhiteBalanceKelvin($0) }),
+                    value: Binding(
+                        get: { camera.whiteBalanceKelvin },
+                        set: { camera.setWhiteBalance(temperature: $0, tint: camera.whiteBalanceTint) }
+                    ),
                     range: 2000...10000,
                     step: 50
                 )
+                ruler(
+                    title: "色调",
+                    valueText: String(format: "%+.0f", camera.whiteBalanceTint),
+                    value: Binding(
+                        get: { camera.whiteBalanceTint },
+                        set: { camera.setWhiteBalance(temperature: camera.whiteBalanceKelvin, tint: $0) }
+                    ),
+                    range: -150...150,
+                    step: 1
+                )
             } else {
-                helperText("自动白平衡已启用。")
+                helperText("自动白平衡已启用。选择预置或切到手动可固定色温。")
             }
 
         case .focus:
@@ -168,7 +199,7 @@ struct CameraControlsView: View {
                     step: 0.01
                 )
             } else {
-                helperText("自动对焦已启用。轻点画面设置焦点；长按锁定焦点的功能尚未实现。")
+                helperText("自动对焦已启用。轻点画面设置焦点；触摸并按住画面可锁定 AE/AF，再轻点解锁。")
             }
 
         case .zoom:
@@ -286,9 +317,16 @@ struct CameraControlsView: View {
         selection: Binding<CameraExposureMode>
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.62))
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                Text("双击重置")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { camera.resetExposure() }
             Picker(title, selection: selection) {
                 Text("自动").tag(CameraExposureMode.automatic)
                 Text("手动").tag(CameraExposureMode.manual)
@@ -303,9 +341,16 @@ struct CameraControlsView: View {
         selection: Binding<CameraWhiteBalanceMode>
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.62))
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                Text("双击重置")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { camera.resetWhiteBalance() }
             Picker(title, selection: selection) {
                 Text("自动").tag(CameraWhiteBalanceMode.automatic)
                 Text("手动").tag(CameraWhiteBalanceMode.manual)
@@ -320,9 +365,16 @@ struct CameraControlsView: View {
         selection: Binding<CameraFocusMode>
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.62))
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                Text("双击重置")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { camera.resetFocus() }
             Picker(title, selection: selection) {
                 Text("自动").tag(CameraFocusMode.automatic)
                 Text("手动").tag(CameraFocusMode.manual)
@@ -403,8 +455,61 @@ struct CameraControlsView: View {
 
     private var shutterLabel: String {
         let seconds = max(camera.shutterSeconds, 0.0001)
-        return seconds < 1
-            ? "1/\(Int((1 / seconds).rounded())) 秒"
+        let fraction = seconds < 1
+            ? "1/\(Int((1 / seconds).rounded()))"
             : String(format: "%.2f 秒", seconds)
+        let angle = Int((360 * seconds * Double(max(camera.frameRate, 1))).rounded())
+        return "\(fraction) · \(angle)°"
+    }
+
+    private var whiteBalancePresets: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("预置")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.62))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    presetChip(title: "自动", symbol: "a.circle", isSelected: camera.whiteBalanceMode == .automatic) {
+                        camera.setWhiteBalanceMode(.automatic)
+                    }
+                    ForEach(WhiteBalancePreset.all) { preset in
+                        presetChip(
+                            title: "\(preset.title) \(Int(preset.kelvin))K",
+                            symbol: preset.symbol,
+                            isSelected: camera.whiteBalanceMode == .manual
+                                && abs(camera.whiteBalanceKelvin - preset.kelvin) < 60
+                                && abs(camera.whiteBalanceTint) < 1
+                        ) {
+                            camera.applyWhiteBalancePreset(preset)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func presetChip(
+        title: String,
+        symbol: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? .black : .white.opacity(0.9))
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background {
+                Capsule().fill(isSelected ? Color.yellow : Color.white.opacity(0.09))
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }

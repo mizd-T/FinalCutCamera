@@ -15,6 +15,10 @@ struct CameraScreen: View {
     @State private var isZooming = false
     @State private var zoomAtGestureStart = 1.0
     @State private var pendingLandscapeZoomFactor: Double?
+    /// Focus reticle in full-screen canvas coordinates.
+    @State private var reticlePoint: CGPoint?
+    @State private var reticleID = 0
+    @State private var reticleIsLandscape = false
 
     var body: some View {
         // NOTE: do not apply .ignoresSafeArea() to this GeometryReader —
@@ -53,6 +57,14 @@ struct CameraScreen: View {
                 fullSize: fullSize,
                 safeAreaInsets: insets
             )
+            let previewRect = isLandscape
+                ? CGRect(
+                    x: landscapePreviewCenterX - landscapePreviewWidth / 2,
+                    y: fullSize.height / 2 - landscapePreviewHeight / 2,
+                    width: landscapePreviewWidth,
+                    height: landscapePreviewHeight
+                )
+                : portraitPreviewRect
 
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -63,7 +75,14 @@ struct CameraScreen: View {
                     // AVCaptureVideoPreviewLayer are not recreated.
                     CameraPreview(
                         session: camera.session,
-                        onFocus: camera.focus(at:),
+                        onTap: { devicePoint, layerPoint in
+                            showReticle(at: layerPoint, in: previewRect, isLandscape: isLandscape)
+                            camera.handlePreviewTap(at: devicePoint)
+                        },
+                        onLongPress: { devicePoint, layerPoint in
+                            showReticle(at: layerPoint, in: previewRect, isLandscape: isLandscape)
+                            camera.lockAEAF(at: devicePoint)
+                        },
                         onRotationAngleChange: { camera.setMonitorRotationAngle($0) }
                     )
                         .frame(
@@ -163,6 +182,32 @@ struct CameraScreen: View {
                         )
                         .zIndex(1)
                     }
+                    if let reticlePoint, reticleIsLandscape == isLandscape {
+                        FocusReticleView(isLocked: camera.aeAfLocked)
+                            .id(reticleID)
+                            .position(reticlePoint)
+                            .allowsHitTesting(false)
+                            .zIndex(5)
+                    }
+
+                    if camera.aeAfLocked {
+                        HStack(spacing: 6) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("AE/AF 锁定")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.yellow, in: Capsule())
+                        .position(
+                            x: previewRect.midX,
+                            y: previewRect.minY + 24
+                        )
+                        .allowsHitTesting(false)
+                        .zIndex(5)
+                    }
                 } else {
                     permissionView
                 }
@@ -205,6 +250,22 @@ struct CameraScreen: View {
         }
     }
 
+    private func showReticle(at layerPoint: CGPoint, in previewRect: CGRect, isLandscape: Bool) {
+        reticlePoint = CGPoint(
+            x: previewRect.minX + layerPoint.x,
+            y: previewRect.minY + layerPoint.y
+        )
+        reticleIsLandscape = isLandscape
+        reticleID += 1
+        let shownID = reticleID
+        // The reticle fades out unless AE/AF lock keeps it pinned.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+            if reticleID == shownID && !camera.aeAfLocked {
+                reticlePoint = nil
+            }
+        }
+    }
+
     private var permissionView: some View {
         VStack(spacing: 14) {
             Image(systemName: "camera.fill")
@@ -227,4 +288,57 @@ struct CameraScreen: View {
 
 #Preview {
     CameraScreen()
+}
+
+
+/// Yellow corner-bracket focus reticle: appears large, shrinks onto
+/// the tapped point, and stays pinned while AE/AF is locked.
+private struct FocusReticleView: View {
+    let isLocked: Bool
+    @State private var scale: CGFloat = 1.45
+    @State private var opacity: Double = 0
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<4, id: \.self) { corner in
+                ReticleCorner()
+                    .stroke(Color.yellow, lineWidth: 2)
+                    .frame(width: 18, height: 18)
+                    .rotationEffect(.degrees(Double(corner) * 90))
+                    .offset(
+                        x: (corner == 0 || corner == 3) ? -27 : 27,
+                        y: corner < 2 ? -27 : 27
+                    )
+            }
+            Circle()
+                .fill(Color.yellow)
+                .frame(width: 4, height: 4)
+        }
+        .frame(width: 72, height: 72)
+        .scaleEffect(scale)
+        .opacity(opacity)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.18)) {
+                scale = 1
+                opacity = 1
+            }
+        }
+        .onChange(of: isLocked) { _, locked in
+            if !locked {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    opacity = 0
+                }
+            }
+        }
+    }
+}
+
+private struct ReticleCorner: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        return path
+    }
 }
