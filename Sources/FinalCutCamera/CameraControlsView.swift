@@ -98,7 +98,7 @@ struct CameraControlsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(red: 0.035, green: 0.035, blue: 0.04))
+        .background(Color(white: 0.07))
         .preferredColorScheme(.dark)
     }
 
@@ -308,7 +308,7 @@ struct CameraControlsView: View {
                     : "这里只显示当前设备与格式实际支持的选项；HDR 需要 HEVC 编码。")
             }
             .padding(16)
-            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -442,7 +442,7 @@ struct CameraControlsView: View {
             .frame(height: 42)
         }
         .padding(15)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func helperText(_ value: String) -> some View {

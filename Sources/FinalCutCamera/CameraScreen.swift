@@ -202,10 +202,10 @@ struct CameraScreen: View {
                             Text("AE/AF 锁定")
                                 .font(.system(size: 12, weight: .semibold))
                         }
-                        .foregroundStyle(.black)
+                        .foregroundStyle(.yellow)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(.yellow, in: Capsule())
+                        .background(Color.black.opacity(0.55), in: Capsule())
                         .position(
                             x: previewRect.midX,
                             y: previewRect.minY + 24

@@ -159,7 +159,7 @@ struct LandscapeMonitorPanel: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 58)
-                .background(.white.opacity(0.055), in: Capsule())
+                .background(.white.opacity(0.08), in: Capsule())
             }
             .buttonStyle(.plain)
             monitorOption(
@@ -210,7 +210,7 @@ struct LandscapeMonitorPanel: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 48)
-        .background(.white.opacity(0.055), in: Capsule())
+        .background(.white.opacity(0.08), in: Capsule())
     }
 
     private func monitorOption(
@@ -242,7 +242,7 @@ struct LandscapeMonitorPanel: View {
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 58)
-            .background(.white.opacity(0.055), in: Capsule())
+            .background(.white.opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -678,7 +678,7 @@ struct LandscapeControlsPanel: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .onAppear { camera.refreshAudioInputs() }
         }
@@ -788,7 +788,7 @@ struct LandscapeControlsPanel: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 64)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var hasAutomaticMode: Bool {
@@ -913,6 +913,6 @@ private struct LandscapeValueDial: View {
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

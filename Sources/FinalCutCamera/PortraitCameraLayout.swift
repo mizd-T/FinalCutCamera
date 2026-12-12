@@ -9,9 +9,9 @@ import UIKit
 enum PortraitPreviewGeometry {
     static let sideMargin: CGFloat = 12
     static let cornerRadius: CGFloat = 26
-    static let pillsHeight: CGFloat = 30
-    static let toolbarHeight: CGFloat = 56
-    static let bottomRowHeight: CGFloat = 72
+    static let pillsHeight: CGFloat = 26
+    static let toolbarHeight: CGFloat = 48
+    static let bottomRowHeight: CGFloat = 64
 
     static func pillsTop(safeAreaInsets: EdgeInsets) -> CGFloat {
         max(safeAreaInsets.top, 8) + 6
@@ -82,7 +82,9 @@ struct PortraitCameraLayout: View {
     @State private var paradeMinimized = false
 
     /// Dark chrome color used by Apple's pills / cards / toolbar.
-    private var chromeColor: Color { Color(white: 0.16).opacity(0.92) }
+    private var chromeColor: Color { Color(white: 0.14).opacity(0.90) }
+    /// Translucent dark card over the preview (info card / meter).
+    private var cardColor: Color { Color.black.opacity(0.45) }
 
     var body: some View {
         GeometryReader { geometry in
@@ -117,7 +119,7 @@ struct PortraitCameraLayout: View {
                 }
 
                 statusPills
-                    .frame(width: max(0, fullSize.width - 32))
+                    .frame(width: max(0, fullSize.width - 24))
                     .position(
                         x: fullSize.width / 2,
                         y: PortraitPreviewGeometry.pillsTop(safeAreaInsets: safeAreaInsets)
@@ -145,29 +147,13 @@ struct PortraitCameraLayout: View {
                 }
 
                 focalSelector
-                    .position(x: fullSize.width / 2, y: previewRect.maxY - 76)
-
-                Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        zoomSliderOpen.toggle()
-                    }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(zoomSliderOpen ? .yellow : .white.opacity(0.95))
-                        .frame(width: 44, height: 44)
-                        .background(chromeColor, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .position(x: previewRect.maxX - 36, y: previewRect.maxY - 76)
-                .accessibilityLabel("连续变焦")
+                    .position(x: fullSize.width / 2, y: previewRect.maxY - 68)
 
                 if zoomSliderOpen {
                     ZoomSliderView(camera: camera, height: 200)
                         .position(
-                            x: previewRect.maxX - 44,
-                            y: previewRect.maxY - 76 - 190
+                            x: previewRect.maxX - 40,
+                            y: previewRect.maxY - 152
                         )
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                         .zIndex(2)
@@ -175,7 +161,7 @@ struct PortraitCameraLayout: View {
 
                 toolbarRow
                     .frame(
-                        width: max(0, fullSize.width - 40),
+                        width: max(0, fullSize.width - 24),
                         height: PortraitPreviewGeometry.toolbarHeight
                     )
                     .position(
@@ -188,7 +174,7 @@ struct PortraitCameraLayout: View {
 
                 bottomRow
                     .frame(
-                        width: max(0, fullSize.width - 48),
+                        width: max(0, fullSize.width - 24),
                         height: PortraitPreviewGeometry.bottomRowHeight
                     )
                     .position(
@@ -298,10 +284,10 @@ struct PortraitCameraLayout: View {
             .position(x: previewRect.minX + 12 + 62, y: previewRect.minY + 12 + 15)
         } else {
             infoCard
-                .frame(width: min(212, previewRect.width * 0.58), height: 96)
+                .frame(width: min(196, previewRect.width * 0.54), height: 84)
                 .position(
-                    x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
-                    y: previewRect.minY + 12 + 48
+                    x: previewRect.minX + 12 + min(196, previewRect.width * 0.54) / 2,
+                    y: previewRect.minY + 12 + 42
                 )
                 .transition(.scale(scale: 0.9, anchor: .topLeading).combined(with: .opacity))
         }
@@ -310,10 +296,10 @@ struct PortraitCameraLayout: View {
         // toggled in settings Tools / monitor panel.
         if camera.portraitAudioMeterEnabled {
             portraitAudioMeter
-                .frame(width: min(212, previewRect.width * 0.58), height: 42)
+                .frame(width: min(196, previewRect.width * 0.54), height: 42)
                 .position(
-                    x: previewRect.minX + 12 + min(212, previewRect.width * 0.58) / 2,
-                    y: previewRect.minY + 12 + (infoCardMinimized ? 38 : 104) + 21
+                    x: previewRect.minX + 12 + min(196, previewRect.width * 0.54) / 2,
+                    y: previewRect.minY + 12 + (infoCardMinimized ? 38 : 92) + 21
                 )
         }
     }
@@ -371,15 +357,15 @@ struct PortraitCameraLayout: View {
     ) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.65))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
             Text(value)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(isManual ? .yellow : .white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .frame(height: PortraitPreviewGeometry.pillsHeight)
         .background(chromeColor, in: Capsule())
         .contentShape(Capsule())
@@ -398,20 +384,20 @@ struct PortraitCameraLayout: View {
     // MARK: - Compact info card inside preview top-left
 
     private var infoCard: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Image(systemName: "iphone")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
                 Text("iPhone")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer(minLength: 6)
                 Image(systemName: batterySymbol)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(isCharging ? .green : .white.opacity(0.85))
                 Text(batteryPercent.map { "\($0)%" } ?? "—")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
             }
 
@@ -419,25 +405,29 @@ struct PortraitCameraLayout: View {
             // right column layoutPriority(1) + maxWidth .infinity, which
             // starved this column to zero width and hid the text.
             Text(remainingTimeText)
-                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
 
             Text(formatSummary)
-                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.55))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
-            chromeColor,
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            cardColor,
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(.white.opacity(0.08), lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture { onOpenFormat() }
         // Swipe up minimizes into a pill; plain tap still opens
         // format settings (distance threshold separates them).
@@ -458,7 +448,7 @@ struct PortraitCameraLayout: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            chromeColor,
+            cardColor,
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .allowsHitTesting(false)
@@ -527,12 +517,14 @@ struct PortraitCameraLayout: View {
 
         let totalSeconds = Double(freeBytes) * 8 / bitrate
         let totalMinutes = Int(totalSeconds / 60)
-        if totalMinutes < 1 { return "不足1分钟" }
-        if totalMinutes < 60 { return "\(totalMinutes)分钟" }
+        if totalMinutes < 1 { return "<1m" }
+        if totalMinutes < 60 { return "\(totalMinutes)m" }
         // Cap absurd estimates (tiny format / huge free space) the way
         // pro cameras do instead of showing thousands of hours.
-        if totalMinutes >= 100 * 60 { return "99+小时" }
-        return "\(totalMinutes / 60)小时\(totalMinutes % 60)分钟"
+        if totalMinutes >= 100 * 60 { return "99+h" }
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
     }
 
     private func refreshBatteryLevel() {
@@ -562,13 +554,13 @@ struct PortraitCameraLayout: View {
                     .fill(Color.red)
                     .frame(width: 8, height: 8)
                 Text(camera.recordingTimeText(at: timeline.date))
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.white)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color.red.opacity(0.82), in: Capsule())
+            .background(Color.black.opacity(0.5), in: Capsule())
         }
         .allowsHitTesting(false)
     }
@@ -579,7 +571,7 @@ struct PortraitCameraLayout: View {
     @ViewBuilder
     private var focalSelector: some View {
         if camera.lensOptions.count > 1 {
-            HStack(spacing: 18) {
+            HStack(spacing: 14) {
                 ForEach(camera.lensOptions) { lens in
                     let millimeters = lens.title.filter { $0.isNumber }
                     let isSelected = camera.selectedLensID == lens.id
@@ -589,20 +581,20 @@ struct PortraitCameraLayout: View {
                         if isSelected {
                             VStack(spacing: 0) {
                                 Text(millimeters)
-                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
                                 Text("MM")
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .font(.system(size: 9, weight: .bold, design: .rounded))
                             }
                             .foregroundStyle(.yellow)
-                            .frame(width: 54, height: 54)
+                            .frame(width: 46, height: 46)
                             .background(chromeColor, in: Circle())
                             .contentShape(Circle())
                         } else {
                             Text(millimeters)
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
-                                .frame(width: 44, height: 44)
+                                .frame(width: 40, height: 40)
                                 .contentShape(Circle())
                         }
                     }
@@ -616,12 +608,12 @@ struct PortraitCameraLayout: View {
             // selected-circle style instead of inventing a focal length.
             VStack(spacing: 0) {
                 Text(String(format: "%.1f", camera.zoomFactor))
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
                 Text("×")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
             }
             .foregroundStyle(.yellow)
-            .frame(width: 54, height: 54)
+            .frame(width: 46, height: 46)
             .background(chromeColor, in: Circle())
             .allowsHitTesting(false)
         }
@@ -630,35 +622,36 @@ struct PortraitCameraLayout: View {
     // MARK: - Toolbar overlapping the preview bottom edge
 
     private var toolbarRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             toolbarCircle("rectangle.3.group", label: "多机位", isActive: false) {
                 showToast("多机位尚未实现")
             }
 
             HStack(spacing: 0) {
                 toolbarCapsuleButton(
-                    "switch.2",
+                    "slider.horizontal.3",
                     label: "手动控制",
                     isActive: false
                 ) {
                     onOpenControls(.exposure)
                 }
                 toolbarCapsuleButton(
-                    "square.stack.3d.up",
-                    label: "监视工具",
-                    isActive: monitorPanelOpen && monitorPage == 0
-                        || !camera.monitorTools.isEmpty
+                    "magnifyingglass",
+                    label: "连续变焦",
+                    isActive: zoomSliderOpen
                 ) {
-                    toggleMonitorPanel(page: 0)
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        zoomSliderOpen.toggle()
+                    }
                 }
-                // Third slot: overlays page (grid / level / crop guides).
                 toolbarCapsuleButton(
                     "square.grid.3x3",
-                    label: "叠层工具",
-                    isActive: monitorPanelOpen && monitorPage == 1
+                    label: "监视工具",
+                    isActive: monitorPanelOpen
+                        || !camera.monitorTools.isEmpty
                         || camera.gridEnabled || camera.levelEnabled
                 ) {
-                    toggleMonitorPanel(page: 1)
+                    toggleMonitorPanel(page: 0)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -679,7 +672,7 @@ struct PortraitCameraLayout: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 21, weight: .medium))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(isActive ? .yellow : .white.opacity(0.95))
                 .frame(
                     width: PortraitPreviewGeometry.toolbarHeight,
@@ -700,7 +693,7 @@ struct PortraitCameraLayout: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 21, weight: .medium))
+                .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(isActive ? .yellow : .white.opacity(0.95))
                 .frame(maxWidth: .infinity)
                 .frame(height: PortraitPreviewGeometry.toolbarHeight)
@@ -735,13 +728,13 @@ struct PortraitCameraLayout: View {
                             .scaledToFill()
                     } else {
                         Image(systemName: "photo.on.rectangle")
-                            .font(.system(size: 20, weight: .medium))
+                            .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(chromeColor)
                     }
                 }
-                .frame(width: 56, height: 56)
+                .frame(width: 48, height: 48)
                 .clipShape(Circle())
                 .contentShape(Circle())
             }
@@ -760,17 +753,17 @@ struct PortraitCameraLayout: View {
                 if camera.isRecording {
                     Circle()
                         .fill(chromeColor)
-                        .frame(width: 68, height: 68)
+                        .frame(width: 64, height: 64)
                         .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color.red)
-                                .frame(width: 26, height: 26)
+                                .frame(width: 24, height: 24)
                         }
                         .contentShape(Circle())
                 } else {
                     Circle()
                         .fill(Color(red: 0.92, green: 0.08, blue: 0.06))
-                        .frame(width: 68, height: 68)
+                        .frame(width: 64, height: 64)
                         .overlay {
                             Circle().stroke(.black.opacity(0.35), lineWidth: 1)
                         }
@@ -788,9 +781,9 @@ struct PortraitCameraLayout: View {
                 camera.switchCamera()
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 22, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(.white.opacity(0.95))
-                    .frame(width: 56, height: 56)
+                    .frame(width: 48, height: 48)
                     .background(chromeColor, in: Circle())
                     .contentShape(Circle())
             }
@@ -998,7 +991,7 @@ struct PortraitSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(red: 0.035, green: 0.035, blue: 0.04))
+        .background(Color(white: 0.07))
         .preferredColorScheme(.dark)
         .onAppear { camera.refreshAudioInputs() }
     }
@@ -1399,7 +1392,7 @@ struct FormatQuickSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(red: 0.035, green: 0.035, blue: 0.04))
+        .background(Color(white: 0.07))
         .preferredColorScheme(.dark)
     }
 }
@@ -1505,16 +1498,16 @@ private struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.62))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(
-                .white.opacity(0.055),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                Color(white: 0.11),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
         }
     }
@@ -1535,11 +1528,11 @@ private struct SettingsRow<Value: View>: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(.white.opacity(0.92))
             Spacer(minLength: 12)
             value()
         }
-        .frame(minHeight: 42)
+        .frame(minHeight: 44)
     }
 }

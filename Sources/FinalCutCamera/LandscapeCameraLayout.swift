@@ -14,6 +14,7 @@ struct LandscapeCameraLayout: View {
     @State private var selectedControl: CameraControlSection = .focus
     @State private var monitorPage = 0
     @State private var batteryPercent: Int?
+    @State private var freeBytes: Int64 = 0
     @State private var zoomSliderOpen = false
     @State private var infoCardMinimized = false
     @State private var histogramMinimized = false
@@ -44,6 +45,7 @@ struct LandscapeCameraLayout: View {
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshBatteryLevel()
+            refreshFreeSpace()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
             refreshBatteryLevel()
@@ -86,12 +88,12 @@ struct LandscapeCameraLayout: View {
 
                     TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
                         Text(camera.recordingTimeText(at: timeline.date))
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Color.red.opacity(0.82), in: Capsule())
+                            .background(Color.black.opacity(0.5), in: Capsule())
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .padding(.top, 10)
                     }
@@ -198,10 +200,11 @@ struct LandscapeCameraLayout: View {
 
     private var leftStatusRail: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 7) {
+            VStack(spacing: 8) {
                 metricPill(camera.exposureMode == .automatic
-                    ? String(format: "%+.1f EV", camera.exposureTargetBias)
-                    : shutterAngleLabel, symbol: "timer")
+                    ? String(format: "%.1fEV", camera.exposureTargetBias)
+                    : shutterAngleLabel, symbol: "plusminus.circle",
+                    isManual: camera.exposureMode == .manual)
                     .gesture(
                         TapGesture(count: 2)
                             .onEnded { camera.resetExposure() }
@@ -211,7 +214,8 @@ struct LandscapeCameraLayout: View {
                             })
                     )
                     .accessibilityLabel("曝光设置，双击重置")
-                metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder")
+                metricPill(camera.focusMode == .automatic ? "AF" : "MF", symbol: "viewfinder",
+                    isManual: camera.focusMode == .manual)
                     .gesture(
                         TapGesture(count: 2)
                             .onEnded { camera.resetFocus() }
@@ -221,7 +225,8 @@ struct LandscapeCameraLayout: View {
                             })
                     )
                     .accessibilityLabel("对焦设置，双击重置")
-                metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium")
+                metricPill("\(Int(camera.whiteBalanceKelvin.rounded()))K", symbol: "thermometer.medium",
+                    isManual: camera.whiteBalanceMode == .manual)
                     .gesture(
                         TapGesture(count: 2)
                             .onEnded { camera.resetWhiteBalance() }
@@ -231,7 +236,8 @@ struct LandscapeCameraLayout: View {
                             })
                     )
                     .accessibilityLabel("白平衡设置，双击重置")
-                metricPill(String(format: "%+.0f", camera.whiteBalanceTint), symbol: "drop")
+                metricPill(String(format: "%.0f", camera.whiteBalanceTint), symbol: "drop",
+                    isManual: camera.whiteBalanceMode == .manual)
                     .gesture(
                         TapGesture(count: 2)
                             .onEnded { camera.resetWhiteBalance() }
@@ -243,21 +249,12 @@ struct LandscapeCameraLayout: View {
                     .accessibilityLabel("色调设置，双击重置")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 32)
-
-            Spacer(minLength: 8)
-
-            Circle()
-                .fill(camera.isRunning ? Color.green : Color.orange)
-                .frame(width: 8, height: 8)
-                .shadow(color: camera.isRunning ? .green.opacity(0.6) : .clear, radius: 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 22)
+            .padding(.leading, 14)
 
             Spacer(minLength: 8)
 
             audioLevelMeter
-                .offset(x: 24)
+                .padding(.leading, 14)
         }
         .frame(maxHeight: .infinity)
     }
@@ -279,21 +276,25 @@ struct LandscapeCameraLayout: View {
                     Task { await camera.startRecording() }
                 }
             } label: {
-                Circle()
-                    .stroke(.white.opacity(0.92), lineWidth: 4)
-                    .frame(width: 56, height: 56)
-                    .overlay {
-                        if camera.isRecording {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.red)
-                                .frame(width: 30, height: 30)
-                        } else {
-                            Circle()
-                                .fill(Color(red: 0.88, green: 0.10, blue: 0.08))
-                                .frame(width: 48, height: 48)
-                        }
+                Group {
+                    if camera.isRecording {
+                        Circle()
+                            .fill(Color(white: 0.14).opacity(0.9))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.red)
+                                    .frame(width: 24, height: 24)
+                            }
+                    } else {
+                        Circle()
+                            .fill(Color(red: 0.92, green: 0.08, blue: 0.06))
+                            .overlay {
+                                Circle().stroke(.black.opacity(0.35), lineWidth: 1)
+                            }
                     }
-                    .shadow(color: .black.opacity(0.38), radius: 9, y: 3)
+                }
+                .frame(width: 64, height: 64)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .disabled(!camera.isRunning)
@@ -333,7 +334,7 @@ struct LandscapeCameraLayout: View {
                 }
             }
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
         .frame(width: 48)
         .background {
             Capsule()
@@ -413,38 +414,45 @@ struct LandscapeCameraLayout: View {
     }
 
     private var deviceInfoCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
                 Image(systemName: "iphone")
-                    .font(.system(size: 10, weight: .medium))
-                Text("iPhone")
                     .font(.system(size: 11, weight: .medium))
-                Spacer(minLength: 4)
-                Image(systemName: "battery.50percent")
-                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                Text("iPhone")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer(minLength: 6)
+                Image(systemName: batterySymbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
                 Text(batteryPercent.map { "\($0)%" } ?? "—")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
             }
-            Text(camera.isRecording ? "正在录制" : (camera.isRunning ? "准备拍摄" : "正在启动相机"))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.94))
-            Text(formatSummary)
-                .font(.system(size: 9, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.54))
+            Text(remainingTimeText)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(formatSummary)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 11)
         .padding(.vertical, 9)
-        .frame(width: 170, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(.black.opacity(0.47))
-                }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .frame(width: 196, alignment: .leading)
+        .background(
+            Color.black.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(.white.opacity(0.08), lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture {
             // Tapping the recording details opens format settings,
             // like Apple's app.
@@ -472,20 +480,36 @@ struct LandscapeCameraLayout: View {
     }
 
     private var lensSelector: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 6) {
             ForEach(camera.lensOptions) { lens in
+                let millimeters = lens.title.filter { $0.isNumber }
+                let isSelected = camera.selectedLensID == lens.id
                 Button {
                     camera.switchRearLens(lens.id)
                 } label: {
-                    Text(lens.title.replacingOccurrences(of: " ", with: "\n"))
-                        .font(.system(size: camera.selectedLensID == lens.id ? 11 : 10, weight: camera.selectedLensID == lens.id ? .bold : .medium, design: .rounded))
-                        .foregroundStyle(camera.selectedLensID == lens.id ? .yellow : .white.opacity(0.76))
-                        .frame(width: 44, height: 44)
-                        .background(camera.selectedLensID == lens.id ? .black.opacity(0.76) : .black.opacity(0.38), in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(camera.selectedLensID == lens.id ? 0.20 : 0.10), lineWidth: 1))
+                    if isSelected {
+                        VStack(spacing: 0) {
+                            Text(millimeters)
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                            Text("MM")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(.yellow)
+                        .frame(width: 46, height: 46)
+                        .background(Color(white: 0.14).opacity(0.9), in: Circle())
+                        .contentShape(Circle())
+                    } else {
+                        Text(millimeters)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                    }
                 }
                 .buttonStyle(.plain)
                 .disabled(camera.isRecording)
+                .accessibilityLabel("镜头 \(lens.title)")
             }
         }
     }
@@ -550,12 +574,12 @@ struct LandscapeCameraLayout: View {
                 selectedControl = .format
                 togglePanel(.controls)
             } label: {
-                Image(systemName: "sun.max")
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 46, height: 46)
-                    .background(.black.opacity(0.42), in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 1))
+                Image(systemName: "gearshape")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .frame(width: 44, height: 44)
+                    .background(Color(white: 0.14).opacity(0.9), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("相机设置")
@@ -617,6 +641,47 @@ struct LandscapeCameraLayout: View {
         batteryPercent = level >= 0 ? Int((level * 100).rounded()) : nil
     }
 
+    private var batterySymbol: String {
+        guard let batteryPercent else { return "battery.50percent" }
+        switch batteryPercent {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
+
+    private func refreshFreeSpace() {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        if let values = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let capacity = values.volumeAvailableCapacityForImportantUsage {
+            freeBytes = capacity
+        } else if let attributes = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()),
+                  let free = attributes[.systemFreeSize] as? NSNumber {
+            freeBytes = free.int64Value
+        }
+    }
+
+    /// Same estimate + Apple "2h 45m" format as the portrait card.
+    private var remainingTimeText: String {
+        guard freeBytes > 0 else { return "—" }
+        let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID })
+        let width = Double(option?.width ?? 3840)
+        let height = Double(option?.height ?? 2160)
+        var bitrate = width * height * Double(max(camera.frameRate, 1)) * 0.18
+        bitrate *= camera.codec.bitrateMultiplier
+        if camera.colorSpace == .hdr { bitrate *= 1.15 }
+        guard bitrate > 0 else { return "—" }
+        let totalMinutes = Int(Double(freeBytes) * 8 / bitrate / 60)
+        if totalMinutes < 1 { return "<1m" }
+        if totalMinutes < 60 { return "\(totalMinutes)m" }
+        if totalMinutes >= 100 * 60 { return "99+h" }
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
+    }
+
     private var shutterAngleLabel: String {
         let angle = max(1, min(360, 360 * camera.shutterSeconds * Double(max(camera.frameRate, 1))))
         return "\(Int(angle.rounded()))°"
@@ -632,32 +697,31 @@ struct LandscapeCameraLayout: View {
         }
     }
 
-    private func metricPill(_ value: String, symbol: String) -> some View {
+    private func metricPill(_ value: String, symbol: String, isManual: Bool) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-                .font(.system(size: 8, weight: .medium))
-                .foregroundStyle(.white.opacity(0.52))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
             Text(value)
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                .foregroundStyle(.yellow.opacity(0.92))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isManual ? .yellow : .white)
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.75)
         }
-        .padding(.horizontal, 6)
-        .frame(width: 50, height: 16, alignment: .leading)
-        .background(.white.opacity(0.09), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.7))
+        .padding(.horizontal, 8)
+        .frame(width: 68, height: 26, alignment: .leading)
+        .background(Color(white: 0.14).opacity(0.9), in: Capsule())
         .contentShape(Capsule())
     }
 
     private func railButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
-                .frame(width: 50, height: 50)
-                .background(.white.opacity(0.11), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.08), lineWidth: 1))
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white.opacity(0.95))
+                .frame(width: 48, height: 48)
+                .background(Color(white: 0.14).opacity(0.9), in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
@@ -665,7 +729,7 @@ struct LandscapeCameraLayout: View {
     private func previewToolButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 23, weight: .medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
                 .frame(width: 48, height: 48)
                 .contentShape(Rectangle())

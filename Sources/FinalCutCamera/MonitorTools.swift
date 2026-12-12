@@ -486,7 +486,7 @@ struct MinimizedOverlayPill: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
-            .background(Color(white: 0.16).opacity(0.92), in: Capsule())
+            .background(Color(white: 0.14).opacity(0.90), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
             .contentShape(Capsule())
         }
