@@ -11,8 +11,9 @@ import UIKit
 /// button stays reachable while it is open.
 struct PortraitCameraLayout: View {
     @ObservedObject var camera: CameraSession
-    /// Passed from CameraScreen's outer GeometryReader, whose insets are
-    /// reliable even though the canvas ignores the safe area.
+    /// Passed from CameraScreen's outer GeometryReader, which respects
+    /// the safe area so these insets are real (top ≈59 with Dynamic
+    /// Island); the canvas itself is full-screen.
     let safeAreaInsets: EdgeInsets
     let onOpenMedia: () -> Void
     let onOpenControls: (CameraControlSection) -> Void
@@ -224,7 +225,7 @@ struct PortraitCameraLayout: View {
                     .font(.system(size: 21, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.7)
                 Text("可用空间")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
@@ -236,10 +237,10 @@ struct PortraitCameraLayout: View {
 
             VStack(alignment: .trailing, spacing: 5) {
                 Text(formatSummary)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.94))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.7)
                 HStack(spacing: 5) {
                     Image(systemName: batterySymbol)
                         .font(.system(size: 15, weight: .medium))
@@ -250,6 +251,7 @@ struct PortraitCameraLayout: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
+            .layoutPriority(1)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -273,7 +275,7 @@ struct PortraitCameraLayout: View {
         guard let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) else {
             return "\(camera.frameRate) · \(codecAndColor)"
         }
-        let resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
+        let resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : (option.width >= 1260 ? "720p" : "\(option.width)×\(option.height)"))
         return "\(resolution) · \(camera.frameRate) · \(codecAndColor)"
     }
 
@@ -306,6 +308,9 @@ struct PortraitCameraLayout: View {
         let totalMinutes = Int(totalSeconds / 60)
         if totalMinutes < 1 { return "不足1分钟" }
         if totalMinutes < 60 { return "\(totalMinutes)分钟" }
+        // Cap absurd estimates (tiny format / huge free space) the way
+        // pro cameras do instead of showing thousands of hours.
+        if totalMinutes >= 100 * 60 { return "99+小时" }
         return "\(totalMinutes / 60)小时\(totalMinutes % 60)分钟"
     }
 

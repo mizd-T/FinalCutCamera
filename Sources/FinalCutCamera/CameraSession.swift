@@ -256,15 +256,37 @@ final class CameraSession: NSObject, ObservableObject {
                 object: session,
                 queue: .main
             ) { [weak self] _ in
+                self?.restartSessionIfNeeded()
+            }
+        )
+        // A runtime error (e.g. media services reset) stops the session
+        // without an interruption-ended notification; without this
+        // observer the preview stayed dead with buttons dimmed until
+        // the app was relaunched.
+        notificationObservers.append(
+            center.addObserver(
+                forName: AVCaptureSession.runtimeErrorNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] notification in
                 guard let self else { return }
-                self.sessionQueue.async {
-                    guard self.isConfigured, !self.session.isRunning else { return }
-                    self.session.startRunning()
-                    DispatchQueue.main.async {
-                        self.isRunning = self.session.isRunning
-                        self.status = self.isRunning ? "相机已恢复。" : "相机恢复失败，请重新打开取景器。"
-                    }
-                }
+                let error = notification.userInfo?[AVCaptureSessionErrorKey] as? AVError
+                self.isRunning = false
+                self.status = error?.code == .mediaServicesWereReset
+                    ? "相机服务已重置，正在恢复…"
+                    : "相机出错，正在尝试恢复…"
+                self.restartSessionIfNeeded()
+            }
+        )
+        // If an interruption ended (or startRunning failed) while the
+        // app was in the background, retry once back in the foreground.
+        notificationObservers.append(
+            center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.restartSessionIfNeeded()
             }
         )
         // Create the monitor processor now, on one thread, rather than
@@ -296,6 +318,21 @@ final class CameraSession: NSObject, ObservableObject {
 
         guard granted else { return }
         configureAndStart()
+    }
+
+    /// Restarts the capture session after an interruption, runtime
+    /// error, or return to foreground, and re-syncs `isRunning` so
+    /// the record/flip buttons re-enable. No-op when the session is
+    /// unconfigured or already running.
+    private func restartSessionIfNeeded() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured, !self.session.isRunning else { return }
+            self.session.startRunning()
+            DispatchQueue.main.async {
+                self.isRunning = self.session.isRunning
+                self.status = self.isRunning ? "相机已恢复。" : "相机恢复失败，请重新打开取景器。"
+            }
+        }
     }
 
     func refreshRecordings() {
@@ -365,6 +402,7 @@ final class CameraSession: NSObject, ObservableObject {
                 self.publishStatus("当前设备没有可用的摄像头。")
                 return
             }
+            let preference = self.currentFormatPreference()
 
             self.session.beginConfiguration()
             let oldInput = self.videoInput
@@ -381,12 +419,12 @@ final class CameraSession: NSObject, ObservableObject {
             self.videoInput = newInput
             self.activeDevice = device
             self.activePosition = nextPosition
+            self.applyPreferredFormat(to: device, matching: preference)
             self.exposureIsManual = false
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
             self.session.commitConfiguration()
             self.updateMonitorConnection()
-            self.applyDefaultFrameRate(to: device)
             self.applyRecordingSettings()
             if nextPosition == .back {
                 self.refreshRearLensOptions(activeDevice: device)
@@ -415,6 +453,7 @@ final class CameraSession: NSObject, ObservableObject {
                   let device = self.rearLensDevices[lensID],
                   lensID != self.selectedLensID,
                   let newInput = try? AVCaptureDeviceInput(device: device) else { return }
+            let preference = self.currentFormatPreference()
 
             self.session.beginConfiguration()
             let oldInput = self.videoInput
@@ -430,12 +469,12 @@ final class CameraSession: NSObject, ObservableObject {
             self.session.addInput(newInput)
             self.videoInput = newInput
             self.activeDevice = device
+            self.applyPreferredFormat(to: device, matching: preference)
             self.exposureIsManual = false
             self.whiteBalanceIsManual = false
             self.focusIsManual = false
             self.session.commitConfiguration()
             self.updateMonitorConnection()
-            self.applyDefaultFrameRate(to: device)
             self.applyRecordingSettings()
             self.publishDeviceSnapshot(device)
             DispatchQueue.main.async {
@@ -1103,6 +1142,9 @@ final class CameraSession: NSObject, ObservableObject {
             self.videoInput = input
             self.activeDevice = device
             self.activePosition = .back
+            // Deliberately pick 4K30 (or best available) instead of
+            // accepting the inputPriority default format.
+            self.applyPreferredFormat(to: device)
 
             guard self.session.canAddOutput(self.movieOutput) else {
                 self.session.commitConfiguration()
@@ -1133,7 +1175,6 @@ final class CameraSession: NSObject, ObservableObject {
             }
 
             self.session.commitConfiguration()
-            self.applyDefaultFrameRate(to: device)
             self.isConfigured = true
             self.applyRecordingSettings()
             self.session.startRunning()
@@ -1202,23 +1243,115 @@ final class CameraSession: NSObject, ObservableObject {
         }
     }
 
-    private func applyDefaultFrameRate(to device: AVCaptureDevice) {
-        let candidates = [30, 24, 25, 48, 50, 60, 120, 240]
-        let supported = candidates.filter { fps in
-            device.activeFormat.videoSupportedFrameRateRanges.contains {
-                Double(fps) >= $0.minFrameRate && Double(fps) <= $0.maxFrameRate
+    /// Snapshot of the active format, captured before a camera/lens
+    /// switch so the new device can match resolution / fps / HDR
+    /// instead of falling back to its smallest default format.
+    private struct FormatPreference {
+        let width: Int
+        let height: Int
+        let framesPerSecond: Int
+        let supportsHDR: Bool
+    }
+
+    private func currentFormatPreference() -> FormatPreference? {
+        guard let device = activeDevice else { return nil }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        let duration = device.activeVideoMinFrameDuration.seconds
+        let fps = duration.isFinite && duration > 0 ? Int((1.0 / duration).rounded()) : 30
+        return FormatPreference(
+            width: Int(dimensions.width),
+            height: Int(dimensions.height),
+            framesPerSecond: max(fps, 1),
+            supportsHDR: device.activeFormat.isVideoHDRSupported
+        )
+    }
+
+    /// Explicitly selects a sensible recording format. With
+    /// `.inputPriority` the system default `activeFormat` can be a
+    /// thumbnail-sized 192×144 format, which made the preview blurry
+    /// and the remaining-time estimate absurd, so the format must
+    /// always be chosen deliberately:
+    ///   1. match the previous resolution/fps (camera/lens switch),
+    ///   2. else 3840×2160 at 30 fps, else 1920×1080 at 30 fps,
+    ///   3. else the largest format up to 4K that supports 30 fps.
+    /// Session-queue only. Also pins the frame duration to the
+    /// chosen fps, replacing the old applyDefaultFrameRate call.
+    private func applyPreferredFormat(
+        to device: AVCaptureDevice,
+        matching preference: FormatPreference? = nil
+    ) {
+        let options = Self.makeFormatOptions(for: device)
+        guard !options.isEmpty else { return }
+
+        func supportsFPS(_ option: CameraFormatOption, _ fps: Int) -> Bool {
+            device.formats[option.id].videoSupportedFrameRateRanges.contains { range in
+                Double(fps) >= range.minFrameRate && Double(fps) <= range.maxFrameRate
             }
         }
-        guard let preferredFPS = supported.first else { return }
+        // Among equal resolutions prefer HDR, then the widest field of
+        // view (avoids cropped/binning variants), then higher max fps
+        // so the fps picker keeps its full range.
+        func best(_ candidates: [CameraFormatOption], preferHDR: Bool) -> CameraFormatOption? {
+            candidates.sorted { lhs, rhs in
+                if lhs.supportsHDR != rhs.supportsHDR {
+                    return preferHDR ? lhs.supportsHDR : !lhs.supportsHDR
+                }
+                let lhsFOV = device.formats[lhs.id].videoFieldOfView
+                let rhsFOV = device.formats[rhs.id].videoFieldOfView
+                if lhsFOV != rhsFOV { return lhsFOV > rhsFOV }
+                return lhs.maximumFrameRate > rhs.maximumFrameRate
+            }.first
+        }
+
+        var chosen: CameraFormatOption?
+        var chosenFPS = 30
+
+        if let preference {
+            let matching = options.filter { option in
+                option.width == preference.width
+                    && option.height == preference.height
+                    && supportsFPS(option, preference.framesPerSecond)
+            }
+            if let match = best(matching, preferHDR: preference.supportsHDR) {
+                chosen = match
+                chosenFPS = preference.framesPerSecond
+            }
+        }
+        if chosen == nil {
+            let fourK = options.filter { option in
+                option.width == 3840 && option.height == 2160 && supportsFPS(option, 30)
+            }
+            chosen = best(fourK, preferHDR: true)
+        }
+        if chosen == nil {
+            let fullHD = options.filter { option in
+                option.width == 1920 && option.height == 1080 && supportsFPS(option, 30)
+            }
+            chosen = best(fullHD, preferHDR: true)
+        }
+        if chosen == nil {
+            // Options are sorted by resolution descending.
+            chosen = options.first { option in
+                option.width * option.height <= 3840 * 2160 && supportsFPS(option, 30)
+            }
+        }
+        if chosen == nil {
+            chosen = options.first
+            chosenFPS = min(30, chosen?.maximumFrameRate ?? 30)
+        }
+        guard let chosen, device.formats.indices.contains(chosen.id) else { return }
 
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
-            let duration = CMTime(value: 1, timescale: CMTimeScale(preferredFPS))
-            device.activeVideoMinFrameDuration = duration
-            device.activeVideoMaxFrameDuration = duration
+            device.activeFormat = device.formats[chosen.id]
+            if supportsFPS(chosen, chosenFPS) {
+                let duration = CMTime(value: 1, timescale: CMTimeScale(chosenFPS))
+                device.activeVideoMinFrameDuration = duration
+                device.activeVideoMaxFrameDuration = duration
+            }
         } catch {
-            publishStatus("无法设置默认帧率：\(error.localizedDescription)")
+            publishStatus("无法设置拍摄格式：\(error.localizedDescription)")
         }
     }
 
@@ -1299,7 +1432,14 @@ final class CameraSession: NSObject, ObservableObject {
             )
         }
 
-        return options.sorted {
+        // Drop thumbnail-sized formats (192×144 and friends): they are
+        // never a sensible recording choice and previously became the
+        // accidental default. Keep them only if a device offered
+        // nothing larger.
+        let usable = options.filter { $0.width >= 640 }
+        let candidates = usable.isEmpty ? options : usable
+
+        return candidates.sorted {
             let lhsPixels = $0.width * $0.height
             let rhsPixels = $1.width * $1.height
             if lhsPixels != rhsPixels { return lhsPixels > rhsPixels }

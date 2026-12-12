@@ -431,7 +431,7 @@ struct LandscapeCameraLayout: View {
     private var formatSummary: String {
         let resolution: String
         if let option = camera.formatOptions.first(where: { $0.id == camera.selectedFormatID }) {
-            resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : "\(option.width)×\(option.height)")
+            resolution = option.width >= 3800 ? "4K" : (option.width >= 1900 ? "1080p" : (option.width >= 1260 ? "720p" : "\(option.width)×\(option.height)"))
         } else {
             resolution = "视频"
         }

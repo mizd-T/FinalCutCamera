@@ -17,23 +17,34 @@ struct CameraScreen: View {
     @State private var pendingLandscapeZoomFactor: Double?
 
     var body: some View {
+        // NOTE: do not apply .ignoresSafeArea() to this GeometryReader —
+        // that zeroes geometry.safeAreaInsets, which previously left the
+        // portrait pills hidden behind the Dynamic Island. Instead the
+        // reader respects the safe area (so insets are real) and the
+        // canvas below is explicitly sized to the full screen and offset
+        // back to the screen corner, keeping the preview full-bleed.
         GeometryReader { geometry in
-            let isLandscape = geometry.size.width > geometry.size.height
+            let insets = geometry.safeAreaInsets
+            let fullSize = CGSize(
+                width: geometry.size.width + insets.leading + insets.trailing,
+                height: geometry.size.height + insets.top + insets.bottom
+            )
+            let isLandscape = fullSize.width > fullSize.height
             // Reserve compact side gutters so the 16:9 preview grows to the
             // reference proportions while remaining centered between the rails.
-            let leftRailWidth = min(max(geometry.size.height * 0.21, 72), 90)
-            let rightRailWidth = min(max(geometry.size.height * 0.21, 72), 90)
+            let leftRailWidth = min(max(fullSize.height * 0.21, 72), 90)
+            let rightRailWidth = min(max(fullSize.height * 0.21, 72), 90)
             let landscapeViewfinderWidth = max(
                 0,
-                geometry.size.width - leftRailWidth - rightRailWidth - 32
+                fullSize.width - leftRailWidth - rightRailWidth - 32
             )
-            let landscapeViewfinderHeight = max(0, geometry.size.height - 24)
+            let landscapeViewfinderHeight = max(0, fullSize.height - 24)
             let landscapePreviewHeight = min(
                 landscapeViewfinderHeight,
                 landscapeViewfinderWidth * 9 / 16
             )
             let landscapePreviewWidth = landscapePreviewHeight * 16 / 9
-            let landscapePreviewCenterX = geometry.size.width / 2
+            let landscapePreviewCenterX = fullSize.width / 2
                 + (leftRailWidth - rightRailWidth) / 2
 
             ZStack {
@@ -49,8 +60,8 @@ struct CameraScreen: View {
                         onRotationAngleChange: { camera.setMonitorRotationAngle($0) }
                     )
                         .frame(
-                            width: isLandscape ? landscapePreviewWidth : geometry.size.width,
-                            height: isLandscape ? landscapePreviewHeight : geometry.size.height
+                            width: isLandscape ? landscapePreviewWidth : fullSize.width,
+                            height: isLandscape ? landscapePreviewHeight : fullSize.height
                         )
                         .clipShape(
                             RoundedRectangle(
@@ -59,8 +70,8 @@ struct CameraScreen: View {
                             )
                         )
                         .position(
-                            x: isLandscape ? landscapePreviewCenterX : geometry.size.width / 2,
-                            y: geometry.size.height / 2
+                            x: isLandscape ? landscapePreviewCenterX : fullSize.width / 2,
+                            y: fullSize.height / 2
                         )
                         .contentShape(Rectangle())
                         .gesture(
@@ -93,8 +104,8 @@ struct CameraScreen: View {
                     // histogram is positioned by each layout.
                     if !isLandscape && camera.monitorTools.needsOverlayImage {
                         MonitorOverlayView(model: camera.monitorModel)
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                            .frame(width: fullSize.width, height: fullSize.height)
+                            .position(x: fullSize.width / 2, y: fullSize.height / 2)
                             .zIndex(1)
                     }
 
@@ -107,7 +118,7 @@ struct CameraScreen: View {
                     } else {
                         PortraitCameraLayout(
                             camera: camera,
-                            safeAreaInsets: geometry.safeAreaInsets,
+                            safeAreaInsets: insets,
                             onOpenMedia: {
                                 camera.refreshRecordings()
                                 activeSheet = .media
@@ -126,10 +137,20 @@ struct CameraScreen: View {
                     permissionView
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
+            // Full-screen canvas: sized to the whole display and shifted
+            // from the safe-area origin back to the screen corner. Layouts
+            // receive the real insets and pad their controls accordingly.
+            .frame(width: fullSize.width, height: fullSize.height)
+            .offset(x: -insets.leading, y: -insets.top)
+            .background(Color.black.ignoresSafeArea())
+            // Anchor the oversized canvas to the reader's top-leading
+            // corner so the offset math above is exact.
+            .frame(
+                width: geometry.size.width,
+                height: geometry.size.height,
+                alignment: .topLeading
+            )
         }
-        .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .task { await camera.requestAccessAndStart() }
